@@ -40,6 +40,10 @@ void ble_store_config_init(void);
 
 static const char *TAG = "scanbridge";
 
+/* Set to 0 to skip pairing entirely and talk over a plaintext link. Used to
+ * test whether the scanner actually requires bonding before it sends data. */
+#define SCANBRIDGE_BOND  1
+
 #define SCANNER_NAME    "ScanAvengerBLE"
 #define UUID_SVC_DATA   0xFEEA
 #define UUID_CHR_RX     0x2AA1   /* notify: scanner -> us */
@@ -56,7 +60,6 @@ static uint8_t  s_own_addr_type;
 static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static uint16_t s_rx_val_handle;
 static uint16_t s_rx_cccd_handle;
-static uint16_t s_svc_changed_val;   /* 0x2A05 value handle */
 
 static char           s_buf[SCAN_BUF_LEN];
 static size_t         s_len;
@@ -64,9 +67,6 @@ static TimerHandle_t  s_idle_timer;
 static uint32_t       s_scan_count;
 
 static void start_scan(void);
-static TimerHandle_t s_sec_timer;
-static int on_rx_read(uint16_t conn, const struct ble_gatt_error *err,
-                      struct ble_gatt_attr *attr, void *arg);
 static int on_cccd_read(uint16_t conn, const struct ble_gatt_error *err,
                         struct ble_gatt_attr *attr, void *arg);
 
@@ -211,7 +211,8 @@ static int on_cccd_written(uint16_t conn, const struct ble_gatt_error *err,
         return 0;
     }
     LED_LINKED();
-    ESP_LOGI(TAG, "CCCD written; reading it back");
+    /* Read the CCCD back: a write that returns success is not proof the
+     * peripheral stored it. */
     ble_gattc_read(s_conn_handle, s_rx_cccd_handle, on_cccd_read, NULL);
     return 0;
 }
@@ -277,13 +278,6 @@ static int on_chr(uint16_t conn, const struct ble_gatt_error *err,
             ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
             return 0;
         }
-        if (s_svc_changed_val != 0) {
-            uint8_t ind[2] = {2, 0};   /* indications on */
-            ESP_LOGI(TAG, "subscribing to Service Changed CCCD (handle %u)",
-                     s_svc_changed_val + 1);
-            ble_gattc_write_flat(conn, s_svc_changed_val + 1, ind, sizeof(ind),
-                                 NULL, NULL);
-        }
         /* Only the CCCD is left to find; search from the value handle up. */
         int rc = ble_gattc_disc_all_dscs(conn, s_rx_val_handle,
                                          s_rx_val_handle + 2, on_dsc, NULL);
@@ -298,13 +292,10 @@ static int on_chr(uint16_t conn, const struct ble_gatt_error *err,
     }
 
     char cbuf[BLE_UUID_STR_LEN];
-    ESP_LOGI(TAG, "  chr %s val=%u props=0x%02x",
+    ESP_LOGD(TAG, "  chr %s val=%u props=0x%02x",
              ble_uuid_to_str(&chr->uuid.u, cbuf), chr->val_handle,
              chr->properties);
     uint16_t uuid = ble_uuid_u16(&chr->uuid.u);
-    if (uuid == 0x2A05) {
-        s_svc_changed_val = chr->val_handle;
-    }
     if (uuid == UUID_CHR_RX) {
         s_rx_val_handle = chr->val_handle;
         ESP_LOGI(TAG, "found notify char 0x%04X, value handle %u",
@@ -322,11 +313,6 @@ static int on_svc(uint16_t conn, const struct ble_gatt_error *err,
     (void)arg;
 
     if (err->status == BLE_HS_EDONE) {
-        /* One sweep over the whole table rather than per-service walks. */
-        int rc = ble_gattc_disc_all_chrs(conn, 1, 0xffff, on_chr, NULL);
-        if (rc != 0) {
-            ESP_LOGE(TAG, "characteristic discovery start failed: %d", rc);
-        }
         return 0;
     }
     if (err->status != 0) {
@@ -334,9 +320,14 @@ static int on_svc(uint16_t conn, const struct ble_gatt_error *err,
         return 0;
     }
     char ubuf[BLE_UUID_STR_LEN];
-    ESP_LOGI(TAG, "service %s handles %u..%u",
+    ESP_LOGD(TAG, "service %s handles %u..%u",
              ble_uuid_to_str(&svc->uuid.u, ubuf),
              svc->start_handle, svc->end_handle);
+    int rc = ble_gattc_disc_all_chrs(conn, svc->start_handle, svc->end_handle,
+                                     on_chr, NULL);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "characteristic discovery start failed: %d", rc);
+    }
     return 0;
 }
 
@@ -396,7 +387,6 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         s_conn_handle = event->connect.conn_handle;
         s_rx_val_handle = 0;
         s_rx_cccd_handle = 0;
-        s_svc_changed_val = 0;
         ESP_LOGI(TAG, "connected, handle %u", s_conn_handle);
 
         /* The scanner asks for a 7.5 ms interval with slave latency 100 and a
@@ -509,16 +499,25 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
          * CCCD write on a plaintext link, reports the CCCD as set, and then
          * never sends a notification -- indistinguishable from a healthy
          * idle link. NimBLE centrals do not encrypt on their own. */
+#if !SCANBRIDGE_BOND
+        ESP_LOGW(TAG, "SCANBRIDGE_BOND=0: skipping pairing, plaintext link");
+        ble_gattc_disc_svc_by_uuid(s_conn_handle,
+                                   BLE_UUID16_DECLARE(UUID_SVC_DATA),
+                                   on_svc, NULL);
+        return 0;
+#endif
         int sec = ble_gap_security_initiate(s_conn_handle);
-        ESP_LOGI(TAG, "security_initiate (in callback) -> %d", sec);
         if (sec != 0 && sec != BLE_HS_EALREADY) {
-            xTimerStart(s_sec_timer, 0);   /* try again off the callback */
+            /* Do not carry on unencrypted: the link would look healthy and
+             * deliver nothing. Drop it and let the reconnect path retry. */
+            ESP_LOGE(TAG, "security_initiate failed: %d; dropping link", sec);
+            ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
         }
         return 0;
     }
 
     default:
-        ESP_LOGI(TAG, "unhandled GAP event type %d", event->type);
+        ESP_LOGD(TAG, "unhandled GAP event type %d", event->type);
         return 0;
     }
 }
@@ -549,14 +548,12 @@ static void on_reset(int reason)
 
 static void on_sync(void)
 {
-    /* BlueZ connects with a random own-address; we were using the public
-     * factory address. Match it -- the only remaining on-air difference. */
-    int rc = ble_hs_util_ensure_addr(1);
+    int rc = ble_hs_util_ensure_addr(0);   /* prefer the public address */
     if (rc != 0) {
         ESP_LOGE(TAG, "ensure_addr failed: %d", rc);
         return;
     }
-    rc = ble_hs_id_infer_auto(1, &s_own_addr_type);
+    rc = ble_hs_id_infer_auto(0, &s_own_addr_type);
     if (rc != 0) {
         ESP_LOGE(TAG, "id_infer_auto failed: %d", rc);
         return;
@@ -588,44 +585,7 @@ static void heartbeat_cb(TimerHandle_t t)
     }
 }
 
-/* Deferred second attempt at bringing up encryption. */
-static void sec_retry_cb(TimerHandle_t t)
-{
-    (void)t;
-    if (s_conn_handle == BLE_HS_CONN_HANDLE_NONE) {
-        return;
-    }
-    int rc = ble_gap_security_initiate(s_conn_handle);
-    ESP_LOGI(TAG, "security_initiate (deferred) -> %d", rc);
-    if (rc != 0 && rc != BLE_HS_EALREADY) {
-        ESP_LOGW(TAG, "no encryption available; continuing plaintext");
-        ble_gattc_disc_all_svcs(s_conn_handle, on_svc, NULL);
-    }
-}
 
-static int on_rx_read(uint16_t conn, const struct ble_gatt_error *err,
-                      struct ble_gatt_attr *attr, void *arg)
-{
-    (void)conn; (void)arg;
-    if (err->status != 0) {
-        ESP_LOGW(TAG, "poll read failed: %d", err->status);
-        return 0;
-    }
-    uint8_t v[64];
-    uint16_t got = 0;
-    ble_hs_mbuf_to_flat(attr->om, v, sizeof(v), &got);
-    int nz = 0;
-    for (int i = 0; i < got; i++) {
-        if (v[i]) { nz = 1; break; }
-    }
-    if (nz) {
-        v[got < sizeof(v) ? got : sizeof(v) - 1] = 0;
-        ESP_LOGW(TAG, "POLL 0x2AA1 has data (%u bytes): %s", got, (char *)v);
-    } else {
-        ESP_LOGI(TAG, "poll 0x2AA1: %u bytes, all zero", got);
-    }
-    return 0;
-}
 
 static void host_task(void *param)
 {
@@ -648,8 +608,6 @@ void app_main(void)
 
     s_idle_timer = xTimerCreate("scanflush", pdMS_TO_TICKS(IDLE_FLUSH_MS),
                                 pdFALSE, NULL, idle_flush_cb);
-    s_sec_timer = xTimerCreate("secretry", pdMS_TO_TICKS(400),
-                               pdFALSE, NULL, sec_retry_cb);
     TimerHandle_t hb = xTimerCreate("heartbeat", pdMS_TO_TICKS(20000),
                                     pdTRUE, NULL, heartbeat_cb);
     xTimerStart(hb, 0);

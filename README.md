@@ -52,14 +52,50 @@ lives at `~/Projects/Esp/esp-idf-v6.0.2`; source that one, not
 . ~/Projects/Esp/esp-idf-v6.0.2/export.sh
 ```
 
-### Caveat on the other fixes
+### What was actually load-bearing
 
-Several changes were made while hunting this, and only some are known to be
-required. `ble_store_config_init()` is definitely necessary — without it
-bonding cannot work at all. Whether bonding itself, the Service Changed
-subscription, the notify-only CCCD value, or the random own-address are
-strictly required has **not** been retested on a working IDF. They match what
-BlueZ does, so they are kept, but do not treat them as proven necessary.
+Several changes were made while hunting the bug. Once a working IDF was in
+place, each was reverted and retested, so this list is measured rather than
+assumed:
+
+**Required:**
+
+- **`ble_store_config_init()`** — without it bonding cannot work at all.
+- A **released ESP-IDF** (v6.0.2 here).
+
+**Not required — reverted, still works:**
+
+- Subscribing to **Service Changed** (`0x2A05`). BlueZ does it; the scanner
+  does not care.
+- A **random own-address**. Back on the public factory address, which is also
+  the more stable identity for a bond meant to survive weeks.
+- **Full attribute-table discovery.** Scoped back to `0xFEEA`, saving several
+  round trips on every connect.
+
+**Not required either — but kept on purpose:** bonding and encryption. Tested
+with `SCANBRIDGE_BOND 0` and a wiped NVS: an unbonded, unencrypted link subscribes and
+receives scans normally (`encrypted=0 bonded=0`, scans arriving). So the minimum
+viable path is just:
+
+```
+scan -> connect -> discover 0xFEEA -> write CCCD 0x0001 -> receive
+```
+
+`SCANBRIDGE_BOND` defaults to **1** anyway, which is a deliberate trade-off rather
+than a requirement:
+
+- *For:* scan payloads are not encrypted at the application layer at all, so
+  link-layer encryption is the only thing standing between a passive sniffer and
+  every SKU or parcel ID scanned on the floor.
+- *Against:* it is LE Legacy Just Works, so anyone who captures the pairing
+  exchange can derive the LTK — the protection is real but shallow. It also
+  creates the bond-eviction failure mode below, which would not otherwise exist:
+  without a bond, another host pairing to the scanner cannot leave the ESP32
+  holding a dead key.
+
+Set `SCANBRIDGE_BOND` to 0 if the deployment would rather have one fewer failure mode
+than shallow encryption. With it off, `ble_store_config_init()` and the stale-bond
+recovery are both unnecessary.
 
 ## Phase 0 answers
 
