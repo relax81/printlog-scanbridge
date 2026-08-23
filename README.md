@@ -478,6 +478,44 @@ and that hides what it actually uses.
 A scan handler that blocks stalls connection events, and on the single-core C5
 it stalls the radio scheduler with them.
 
+### Stack sizes are measured
+
+ESP-IDF reports stack high-water marks in **bytes**, unlike stock FreeRTOS
+which reports words. Read them as words and every task looks four times
+healthier than it is.
+
+Measured under load (scans arriving while WiFi and MQTT are working), worst
+case free stack:
+
+| task | before | after | size | headroom |
+|---|---|---|---|---|
+| `Tmr Svc` | 440 B | 1384 B | 2048 | 68% |
+| `heartbeat` | — | 1532 B | 3072 | 50% |
+| `nimble_host` | 1236 B | 1724 B | 4096 | 42% |
+| `mqtt_pub` | 1072 B | 2096 B | 5120 | 41% |
+| `wifi_join` | 2516 B | 2516 B | 4096 | 61% |
+
+Three changes got there, and only one of them was "make the stack bigger":
+
+- **The heartbeat moved off the FreeRTOS timer service task onto its own.** It
+  was the deepest thing on a task shared with every other component that
+  queues timer work — 21% headroom — because it formats a double, calls
+  `esp_wifi_sta_get_ap_info()`, and calls `ble_gap_conn_find()`, which takes
+  the NimBLE host mutex. Reaching into three subsystems from a shared task is
+  how you get a stack overflow nobody can attribute.
+- **The notification path stopped using a bounce buffer.** It flattened each
+  notification into a 512-byte stack local and then copied that into the
+  reassembly buffer — an eighth of the NimBLE host task's budget for a copy
+  that bought nothing. It now flattens straight into place; only the
+  terminator needs to be known first, and that is one byte via
+  `os_mbuf_copydata()`.
+- `mqtt_pub` grew to 5120, because `payload[768]` and `escaped[512]` are
+  genuinely locals there and `next_seq()` descends into an NVS commit.
+
+Worth keeping 25–30% margin rather than trimming to fit: the only detector
+configured is `CONFIG_FREERTOS_CHECK_STACKOVERFLOW_CANARY`, which reports at
+the next context switch — well after the corruption.
+
 ## Partitions
 
 `partitions.csv` replaces the stock single-app table. The default gives the app

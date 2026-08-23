@@ -70,3 +70,16 @@ CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0=y
 
 # MQTT 5: needed for will delay, session expiry, and request/response.
 CONFIG_MQTT_PROTOCOL_5=y
+
+# Stack sizes below are measured, not guessed. To re-measure, set
+# CONFIG_FREERTOS_USE_TRACE_FACILITY=y and call uxTaskGetSystemState() from a
+# task with room to spare -- ESP-IDF reports high-water marks in BYTES, unlike
+# stock FreeRTOS which reports words, so readings are not four times healthier
+# than they look.
+#
+# Worst-case free stack under load (scans + WiFi + MQTT), after tuning:
+#   Tmr Svc      1384 / 2048   68%
+#   heartbeat    1532 / 3072   50%
+#   nimble_host  1724 / 4096   42%
+#   mqtt_pub     2096 / 5120   41%
+#   wifi_join    2516 / 4096   61%

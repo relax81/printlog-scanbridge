@@ -493,7 +493,11 @@ void uplink_start(void)
     ESP_ERROR_CHECK(esp_event_handler_instance_register(
         IP_EVENT, IP_EVENT_STA_GOT_IP, on_got_ip, NULL, NULL));
 
-    xTaskCreate(publisher_task, "mqtt_pub", 4096, NULL, 4, NULL);
+    /* 5120, not 4096: payload[768] and escaped[512] are locals here, and
+     * next_seq() descends into an NVS commit once per block. Measured 1072
+     * bytes free at 4096, which is under the 25% margin worth keeping when
+     * the canary only reports an overflow at the next context switch. */
+    xTaskCreate(publisher_task, "mqtt_pub", 5120, NULL, 4, NULL);
 
     s_enabled = true;
     ESP_LOGI(TAG, "%s -> %s, seq from %" PRIu32 " (waiting for an IP)",

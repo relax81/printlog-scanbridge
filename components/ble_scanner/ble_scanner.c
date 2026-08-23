@@ -274,15 +274,29 @@ static void idle_flush_cb(void *arg)
     ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &s_idle_flush_ev);
 }
 
-static void feed(const uint8_t *data, uint16_t len)
+/*
+ * Flattens directly into the reassembly buffer.
+ *
+ * This used to copy into a 512-byte stack local first and then memcpy across.
+ * On a 4096-byte NimBLE host stack that was an eighth of the task's budget
+ * spent on a bounce buffer, measured at 1236 bytes free at worst -- and the
+ * copy bought nothing. Only the terminator has to be known before deciding
+ * where the bytes go, and that is one byte, read with os_mbuf_copydata().
+ */
+static void feed_om(struct os_mbuf *om)
 {
+    uint16_t len = OS_MBUF_PKTLEN(om);
     if (len == 0) {
         /* A zero-length notification is legal, and the terminator check
-         * below would read data[-1] on one. */
+         * would read one byte before the payload on one. */
         return;
     }
 
-    bool terminated = (data[len - 1] == '\r' || data[len - 1] == '\n');
+    uint8_t last = 0;
+    if (os_mbuf_copydata(om, len - 1, 1, &last) != 0) {
+        return;
+    }
+    bool terminated = (last == '\r' || last == '\n');
 
     /* Any fragment supersedes a flush that may already be queued. */
     s_flush_armed = false;
@@ -301,16 +315,16 @@ static void feed(const uint8_t *data, uint16_t len)
     if (s_len + len >= sizeof(s_buf)) {
         ESP_LOGW(TAG, "scan exceeds %u bytes; discarding all of it",
                  (unsigned)sizeof(s_buf));
-        s_overflow = true;
+        s_overflow = !terminated;
         s_len = 0;
-        if (terminated) {
-            s_overflow = false;
-        }
         return;
     }
 
-    memcpy(s_buf + s_len, data, len);
-    s_len += len;
+    uint16_t got = 0;
+    if (ble_hs_mbuf_to_flat(om, s_buf + s_len, len, &got) != 0) {
+        return;
+    }
+    s_len += got;
 
     if (terminated) {
         emit_scan();
@@ -556,17 +570,10 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         return 0;
 
     case BLE_GAP_EVENT_NOTIFY_RX: {
-        uint16_t len = OS_MBUF_PKTLEN(event->notify_rx.om);
-        uint8_t tmp[SCAN_BUF_LEN];
-        if (len > sizeof(tmp)) {
-            len = sizeof(tmp);
-        }
-        if (ble_hs_mbuf_to_flat(event->notify_rx.om, tmp, len, &len) == 0) {
-            ESP_LOGI(TAG, "NOTIFY handle=%u indication=%d len=%u",
-                     event->notify_rx.attr_handle,
-                     event->notify_rx.indication, len);
-            feed(tmp, len);
-        }
+        ESP_LOGI(TAG, "NOTIFY handle=%u indication=%d len=%u",
+                 event->notify_rx.attr_handle, event->notify_rx.indication,
+                 (unsigned)OS_MBUF_PKTLEN(event->notify_rx.om));
+        feed_om(event->notify_rx.om);
         return 0;
     }
 

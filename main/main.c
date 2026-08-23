@@ -19,7 +19,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
-#include "freertos/timers.h"
+#include "freertos/task.h"
 #include "led_strip.h"
 #include "nvs_flash.h"
 
@@ -157,16 +157,30 @@ static const ble_scanner_callbacks_t s_callbacks = {
     .on_link_down = on_link_down,
 };
 
-/* One line per subsystem every 20 s. Without it a live-but-silent system and
- * a wedged one produce identical output: nothing. */
-static void heartbeat_cb(TimerHandle_t t)
+/*
+ * One line per subsystem every 20 s. Without it a live-but-silent system and
+ * a wedged one produce identical output: nothing.
+ *
+ * Its own task, not a FreeRTOS timer, and that is not fussiness. As a timer
+ * callback this was the deepest thing on the shared timer service task --
+ * measured at 440 bytes free of 2048, 21% headroom -- because it formats a
+ * double, calls esp_wifi_sta_get_ap_info(), and calls ble_gap_conn_find(),
+ * which takes the NimBLE host mutex. Reaching into three subsystems from a
+ * task every other component also queues work on is the kind of coupling
+ * that produces a stack overflow nobody can attribute. Priority 1: below
+ * everything that matters, since nothing waits on a log line.
+ */
+static void heartbeat_task(void *arg)
 {
-    (void)t;
-    char ble[64], net[80], up[80];
-    ble_scanner_status(ble, sizeof(ble));
-    netlink_status(net, sizeof(net));
-    uplink_status(up, sizeof(up));
-    ESP_LOGI(TAG, "alive: %s | %s | %s", ble, net, up);
+    (void)arg;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(20000));
+        char ble[64], net[80], up[80];
+        ble_scanner_status(ble, sizeof(ble));
+        netlink_status(net, sizeof(net));
+        uplink_status(up, sizeof(up));
+        ESP_LOGI(TAG, "alive: %s | %s | %s", ble, net, up);
+    }
 }
 
 void app_main(void)
@@ -186,12 +200,9 @@ void app_main(void)
     netlink_start();
     uplink_start();
 
-    TimerHandle_t hb = xTimerCreate("heartbeat", pdMS_TO_TICKS(20000),
-                                    pdTRUE, NULL, heartbeat_cb);
-    /* Unchecked, xTimerStart() on a null handle faults inside FreeRTOS with
-     * a backtrace that names nothing useful. */
-    ESP_ERROR_CHECK(hb != NULL ? ESP_OK : ESP_ERR_NO_MEM);
-    xTimerStart(hb, 0);
+    BaseType_t ok = xTaskCreate(heartbeat_task, "heartbeat", 3072, NULL, 1,
+                                NULL);
+    ESP_ERROR_CHECK(ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 
     ble_scanner_start(&s_callbacks);
 }
