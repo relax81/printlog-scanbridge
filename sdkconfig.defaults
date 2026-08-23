@@ -47,3 +47,20 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # MQTT. Broker URI is site-specific; set it in sdkconfig.defaults.local.
 CONFIG_SCANBRIDGE_MQTT_URI=""
 CONFIG_SCANBRIDGE_MQTT_QUEUE_DEPTH=32
+
+# Espressif's coexistence guidance is to keep the WiFi stack off the CPU
+# running the Bluetooth controller and host, and all three otherwise default
+# to core 0. Measured both ways over 900 pings each, and it makes no
+# difference at all for this workload:
+#
+#            mean    p50    p90    p99
+#   core 0   43.2   39.1   95.6    119
+#   core 1   43.3   39.7   95.4    115
+#
+# The bottleneck is the shared RF front end, not CPU contention -- one BLE
+# connection event every 20 ms and a trickle of MQTT leaves both cores nearly
+# idle. That guidance is for throughput cases like A2DP streaming.
+#
+# Left on core 0 deliberately, so the bench keeps behaving like the
+# single-core C5 rather than flattering it.
+CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0=y

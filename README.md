@@ -264,9 +264,32 @@ is what time-division at 20 ms predicts. No BLE scans were lost during sustained
 WiFi load.
 
 Espressif's guidance is to run the WiFi stack and the Bluetooth controller and
-host on **different CPUs**. The S3 is dual-core and can. **The C5 is single-core
-and cannot**, so this is one more place the production target is weaker than the
-bench, alongside the antenna being external-only.
+host on **different CPUs**. The S3 can; the C5 is single-core and cannot. That
+reads like a mark against the C5, and it was on the risk list until it was
+measured — at which point it turned out not to matter.
+
+Both configurations, 900 pings each under load with the BLE link up:
+
+| WiFi task | mean | p50 | p90 | p99 |
+|---|---|---|---|---|
+| core 0 (with BT) | 43.2 ms | 39.1 ms | 95.6 ms | 119 ms |
+| core 1 (separate) | 43.3 ms | 39.7 ms | 95.4 ms | 115 ms |
+
+Indistinguishable. The bottleneck is the shared RF front end, not CPU
+contention: one BLE connection event every 20 ms plus a trickle of MQTT leaves
+both cores close to idle. Espressif's advice is aimed at throughput cases such
+as A2DP streaming, not at a workload this light.
+
+Two consequences. **The C5's single core costs nothing for this workload** —
+strike it off the risk list. And since all three stacks default to core 0
+anyway, every measurement in this project has effectively been a single-core
+measurement, which makes the bench a better predictor of C5 behaviour than it
+looked. It is pinned to core 0 explicitly now to keep it that way.
+
+Worth noting how nearly this went the other way: the first sample of each
+configuration showed a 300–400 ms outlier and a single pair of runs appeared to
+show the tail halving. It was noise. Percentiles over 900 samples say
+otherwise, and `max` should not be trusted as a statistic here.
 
 ## Phase 0 answers
 
