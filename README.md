@@ -11,56 +11,55 @@ The scanner's GATT layout is undocumented by the vendor and was recovered by
 enumeration — see `~/Projects/Scratch/sa1100/README.md` for that work and for a
 scannable console of every configuration barcode in the manual.
 
-## Status: link works, notifications do not
+## Status: working
 
-**Working, reproducibly:**
-
-- Scan, filter on the advertised `0xFEEA`, connect
-- LE **Legacy** pairing, Just Works, bonded and encrypted (`encrypted=1 bonded=1`)
-- Full service and characteristic discovery
-- ATT MTU 185 negotiated (182-byte payload)
-- Service Changed CCCD subscribed (`0x0002` → handle 15)
-- Data CCCD subscribed (`0x0001` → handle 43), verified by read-back
-- Stable 20 ms connection interval, held for many minutes
-- Clean reconnect after a scanner power cycle
-- Automatic recovery from stale bonds (see below)
-- WS2812 status LED
-
-**Not working:** `BLE_GAP_EVENT_NOTIFY_RX` never fires. Not once, in any
-configuration tried.
-
-This is not a scanner fault. With the ESP32 parked in its bootloader, the same
-scanner delivers scans to BlueZ on the same machine, minutes apart, repeatedly:
+Scans arrive and print:
 
 ```
-LINUX CONNECTED+BONDED -- SCAN NOW
-RESULT: b'123123\r'
+I (12340) scanbridge: SCAN #1 (6 bytes): 123123
+I (36060) scanbridge: SCAN #3 (12 bytes): GOOD JOB!!!!
 ```
 
-### What was ruled out
+### Requires ESP-IDF v6.0.2 or newer
 
-Every observable difference between the ESP32 and the working BlueZ link was
-replicated, one at a time, and none of them fixed it:
+**This is the single most important thing in this file.** The firmware behaves
+identically on an older IDF right up until the point where it should deliver
+data, and then silently never does.
 
-| Suspected difference | Outcome |
-|---|---|
-| Link not encrypted / not bonded | Fixed — still no data |
-| CCCD `0x0003` vs BlueZ's `0x0001` | Matched BlueZ — still no data |
-| Only discovering `0xFEEA` vs BlueZ's full enumeration | Full sweep — still no data |
-| Missing Service Changed subscription (handle 15 ← `0x0002`) | Added — still no data |
-| Public own-address vs BlueZ's random | Switched to random — still no data |
-| Another host holding the scanner's bond slot | Bond made exclusive — still no data |
+Built against `v6.0-dev-1362-g346870a304` (a master snapshot from 2025-07-23,
+predating the v6.0.0 release), everything works except notification delivery:
 
-The ATT and SMP traffic now matches the captured working session as closely as
-HCI-level inspection can show.
+- connect, LE Legacy bond, encrypt: fine (`encrypted=1 bonded=1`)
+- full service and characteristic discovery: fine
+- ATT MTU 185 negotiated: fine
+- Service Changed CCCD and data CCCD written, verified by read-back: fine
+- `BLE_GAP_EVENT_NOTIFY_RX`: **never fires, ever**
 
-### Next step
+Rebuilt against **v6.0.2** with no source changes at all, scans arrive
+immediately. It is a NimBLE bug in that development snapshot, which sits in the
+middle of NimBLE's `CONNECT`/`LINK_ESTAB` event restructuring.
 
-A **BLE sniffer** (nRF52840 dongle, Wireshark). Everything visible from either
-endpoint has been checked; the remaining question is what is actually on the
-air — specifically whether the scanner transmits anything at all on the ESP32's
-link when the trigger is pulled. That single observation splits the problem in
-half and neither host can answer it.
+There is no diagnostic that distinguishes this from a peripheral-side problem
+from either endpoint — the link looks perfect from the host and the scanner
+behaves normally. Hours went into replicating a captured working BlueZ session
+byte for byte at the ATT and SMP layers before the toolchain was suspected.
+
+**Check `idf.py --version` before debugging anything else.** A separate IDF
+lives at `~/Projects/Esp/esp-idf-v6.0.2`; source that one, not
+`~/Projects/Esp/esp-idf`, which is the stale shared checkout pax-probe uses.
+
+```sh
+. ~/Projects/Esp/esp-idf-v6.0.2/export.sh
+```
+
+### Caveat on the other fixes
+
+Several changes were made while hunting this, and only some are known to be
+required. `ble_store_config_init()` is definitely necessary — without it
+bonding cannot work at all. Whether bonding itself, the Service Changed
+subscription, the notify-only CCCD value, or the random own-address are
+strictly required has **not** been retested on a working IDF. They match what
+BlueZ does, so they are kept, but do not treat them as proven necessary.
 
 ## Two gotchas worth knowing
 
@@ -128,7 +127,7 @@ board and a working idle one look identical.
 ## Build and run
 
 ```sh
-. ~/Projects/Esp/esp-idf/export.sh
+. ~/Projects/Esp/esp-idf-v6.0.2/export.sh     # NOT the shared ~/Projects/Esp/esp-idf
 idf.py build
 idf.py -p /dev/ttyACM0 flash
 ```
