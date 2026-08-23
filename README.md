@@ -82,216 +82,22 @@ assumed:
 - **Full attribute-table discovery.** Scoped back to `0xFEEA`, saving several
   round trips on every connect.
 
-**Not required either — but kept on purpose:** bonding and encryption. Tested
-with `SCANBRIDGE_BOND 0` and a wiped NVS: an unbonded, unencrypted link subscribes and
-receives scans normally (`encrypted=0 bonded=0`, scans arriving). So the minimum
-viable path is just:
+**Not required — and eventually removed from the default entirely:** bonding,
+and then pairing itself. `SCANBRIDGE_ENCRYPT` defaults to **0**: the firmware
+connects, discovers, and subscribes over a plaintext link, and the whole SMP
+layer stays out of the critical path. The section on the "paired but amber"
+saga below is the measured justification; the short version is that this
+scanner's SMP goes catatonic after a power-on while its ATT layer keeps
+answering, so every pairing strategy — bonded, escalating, stateless — stalled
+in the same place, and skipping pairing removed the failure class outright.
 
-```
-scan -> connect -> discover 0xFEEA -> write CCCD 0x0001 -> receive
-```
-
-`SCANBRIDGE_BOND` defaults to **1** anyway, which is a deliberate trade-off rather
-than a requirement:
-
-- *For:* scan payloads are not encrypted at the application layer at all, so
-  link-layer encryption is the only thing standing between a passive sniffer and
-  every SKU or parcel ID scanned on the floor.
-- *Against:* it is LE Legacy Just Works, so anyone who captures the pairing
-  exchange can derive the LTK — the protection is real but shallow. It also
-  creates the bond-eviction failure mode below, which would not otherwise exist:
-  without a bond, another host pairing to the scanner cannot leave the ESP32
-  holding a dead key.
-
-Set `SCANBRIDGE_BOND` to 0 if the deployment would rather have one fewer failure mode
-than shallow encryption. With it off, `ble_store_config_init()` and the stale-bond
-recovery are both unnecessary.
-
-## WiFi
-
-Everything below was measured on this bench against a four-AP home network, not
-taken from documentation. The numbers are specific to that network; the failure
-modes are not.
-
-### Configuration
-
-Credentials live in `sdkconfig.defaults.local`, which `.gitignore` excludes and
-the top-level `CMakeLists.txt` picks up automatically when present. The
-committed `sdkconfig.defaults` sets them empty, and an empty SSID means the
-firmware runs BLE-only exactly as it did in Phase 1.
-
-```
-CONFIG_SCANBRIDGE_WIFI_SSID="bench-2g"
-CONFIG_SCANBRIDGE_WIFI_PASS="..."
-```
-
-**The bench S3 is a 2.4 GHz radio.** `bench-5g` is 5 GHz only (channels
-36/40/153/157), so it is not reachable from this board at all — the symptom is
-`WIFI_REASON_NO_AP_FOUND` forever, which reads like a range problem rather than
-a band one. The C5 is dual-band and can take that SSID; the S3 cannot.
-
-### Choosing an AP, and why the driver's own answer was not good enough
-
-The obvious configuration is `WIFI_ALL_CHANNEL_SCAN` plus
-`WIFI_CONNECT_AP_BY_SIGNAL`, which is what every example does. On this network
-it picked the strongest AP **about half the time** — measured over repeated
-boots, with BLE running and with BLE stopped, so it is not a coexistence
-artefact. The rest of the time it settled on an AP at −73 dBm with a −52 dBm one
-available, and then dropped it on a beacon timeout within the minute.
-
-That matters more than it sounds. The bad association is not a failed join that
-retries; it is a *successful* join to a link that then misbehaves, so it
-presents as intermittent packet loss rather than as a connection problem.
-
-So the firmware scans and picks the BSSID itself, logging every candidate:
-
-```
-scanbridge.wifi:   candidate a4:2b:8c:00:11:01 ch=11 rssi=-53
-scanbridge.wifi:   candidate a4:2b:8c:00:22:02 ch= 1 rssi=-73
-scanbridge.wifi:   candidate a4:2b:8c:00:33:03 ch= 6 rssi=-73
-scanbridge.wifi:   candidate a4:2b:8c:00:44:04 ch= 1 rssi=-77
-scanbridge.wifi: joining a4:2b:8c:00:11:01 ch=11 rssi=-53
-```
-
-Deterministic across every boot since, and — more useful — a bad association is
-now diagnosable after the fact instead of being a mystery.
-
-### The AP rejects the first attempt, every time
-
-Once pinned to a BSSID, the first `esp_wifi_connect()` fails with
-`WIFI_REASON_AUTH_FAIL` after about 10 ms, and the second succeeds. Every boot,
-with BLE running or stopped. That is band steering: a dual-band AP declining a
-client it would rather see on 5 GHz, which this radio cannot reach.
-
-Treating that as a failure cost a rescan and a backoff for something the AP was
-always going to allow on the next knock — 21 s to an IP instead of 9. The join
-now simply knocks again.
-
-The retry policy is **reason-aware**, because the two failure modes cost wildly
-different amounts:
-
-| Failure | Cost per attempt | Policy |
-|---|---|---|
-| AP rejected us (`AUTH_FAIL` and friends) | ~10 ms | re-knock, up to 4 times |
-| AP did not answer (`NO_AP_FOUND`) | ~4.8 s (driver probe timeout) | give up immediately, rescan |
-
-Without that split, a stale cached AP burned 20 s in re-knocks to learn what the
-first attempt had already established.
-
-### Remembering the AP
-
-A full scan is ~8.5 s of continuous receive before the station has even tried to
-associate — the single largest block of radio-on time in the join, and on a LiPo
-the one worth removing. A bridge sits in one place, so the last AP is almost
-always still right. It is cached in NVS and tried first, with the scan as
-fallback.
-
-| Path | Time to IP |
-|---|---|
-| Driver's own AP selection | 5–21 s, wrong AP ~50% of the time |
-| Explicit scan and select | 10.2 s, always the strongest |
-| Remembered AP (the common case) | **1.7 s**, no scan at all |
-
-Recovery from a stale cache was tested by corrupting the stored BSSID: one
-failed attempt (~5 s), then a rescan, then a correct join at ~17 s.
-
-### Roaming
-
-`esp_wifi_set_rssi_threshold()` raises `WIFI_EVENT_STA_BSS_RSSI_LOW` when the
-current AP drops below `CONFIG_SCANBRIDGE_WIFI_ROAM_RSSI` (−70 dBm by default, chosen
-above the ~−75 dBm where beacon timeouts actually began here). The station then
-scans and moves only for something at least 8 dB better, at most once every
-30 s. RSSI wanders by several dB on its own, so a smaller margin would have it
-ping-ponging between two APs and dropping the link on every hop — worse than
-staying on the weaker one.
-
-This is a disconnect and a fresh association, not a fast transition: it costs a
-DHCP round trip and a second or two of downtime, which is why the margin is
-generous.
-
-**The proper answer exists and is not ready.** ESP-IDF ships a roaming app
-(`CONFIG_ESP_WIFI_ENABLE_ROAMING_APP`) combining 802.11k/v with legacy roaming,
-but in v6.0.2 it is gated behind `IDF_EXPERIMENTAL_FEATURES` and carries
-Espressif's own warning that enabling it "can lead to unpredictable scanning,
-connection and roaming attempts". Worth re-checking before Phase 3 ships; not
-worth shipping to a warehouse floor today.
-
-### Power
-
-At rest the station uses `WIFI_PS_MIN_MODEM`, parking the radio between DTIM
-beacons. `wifi_boost()` lifts it to `WIFI_PS_NONE` for
-`CONFIG_SCANBRIDGE_WIFI_BOOST_MS` (4 s), and is called the instant a barcode arrives —
-before the scan is even logged — so the radio is already awake when the verdict
-comes back rather than waking up to receive it.
-
-Measured RTT from a wired host on the same subnet:
-
-| Power save | BLE | avg | max | loss |
-|---|---|---|---|---|
-| `MIN_MODEM` | disconnected | 561 ms | 2231 ms | 32.5% |
-| `MIN_MODEM` | connected | 63 ms | 112 ms | 0% |
-| `NONE` | connected | 26 ms | 74 ms | 0% |
-| `NONE` | disconnected | 3.1 ms | 13.4 ms | 0% |
-
-The first row is the one that looks alarming and matters least: with BLE down
-there is nothing to send. The useful comparison is the middle two — **an active
-BLE link already keeps the radio awake enough that modem sleep costs about 37 ms
-of extra latency, not half a second**, because coexistence is servicing the BLE
-connection every 20 ms regardless. Both sit well inside the brief's 200–500 ms
-verdict budget.
-
-That also means `wifi_boost()` is a smaller win than it looks on paper. It is
-kept because it costs almost nothing and the margin is free, not because the
-firmware would miss its latency budget without it.
-
-**Not yet measured: actual current draw.** Everything above is latency, which is
-a proxy at best. Sizing a battery needs a meter on the supply rail — and the
-bench board is USB-powered, so this has to wait for the C5 on its LiPo. The two
-open questions for that session are whether `esp_pm` DFS is worth enabling
-(`CONFIG_PM_ENABLE` plus `CONFIG_ESP_COEX_POWER_MANAGEMENT`) and whether
-automatic light sleep is survivable with both radios up.
-
-**BLE power is not ours to tune.** The scanner requests a 20 ms connection
-interval with zero slave latency and holds it; asking for 30–50 ms is refused.
-So BLE's share of the radio is fixed by the peripheral, which also caps how much
-coexistence can be improved from this end.
-
-### Coexistence
-
-Both radios share one front end and time-slice it 50/50 while connected. The
-measured cost, with power save off in both cases so only BLE varies: WiFi RTT
-goes from 3.1 ms average / 13.4 ms max to **26.1 ms average / 74.0 ms max, with
-zero packet loss** — roughly three BLE connection intervals of worst case, which
-is what time-division at 20 ms predicts. No BLE scans were lost during sustained
-WiFi load.
-
-Espressif's guidance is to run the WiFi stack and the Bluetooth controller and
-host on **different CPUs**. The S3 can; the C5 is single-core and cannot. That
-reads like a mark against the C5, and it was on the risk list until it was
-measured — at which point it turned out not to matter.
-
-Both configurations, 900 pings each under load with the BLE link up:
-
-| WiFi task | mean | p50 | p90 | p99 |
-|---|---|---|---|---|
-| core 0 (with BT) | 43.2 ms | 39.1 ms | 95.6 ms | 119 ms |
-| core 1 (separate) | 43.3 ms | 39.7 ms | 95.4 ms | 115 ms |
-
-Indistinguishable. The bottleneck is the shared RF front end, not CPU
-contention: one BLE connection event every 20 ms plus a trickle of MQTT leaves
-both cores close to idle. Espressif's advice is aimed at throughput cases such
-as A2DP streaming, not at a workload this light.
-
-Two consequences. **The C5's single core costs nothing for this workload** —
-strike it off the risk list. And since all three stacks default to core 0
-anyway, every measurement in this project has effectively been a single-core
-measurement, which makes the bench a better predictor of C5 behaviour than it
-looked. It is pinned to core 0 explicitly now to keep it that way.
-
-Worth noting how nearly this went the other way: the first sample of each
-configuration showed a 300–400 ms outlier and a single pair of runs appeared to
-show the tail halving. It was noise. Percentiles over 900 samples say
-otherwise, and `max` should not be trusted as a statistic here.
+Set `SCANBRIDGE_ENCRYPT` to 1 to pair fresh on each connect (nothing is ever
+stored). Know what it buys before paying: LE Legacy Just Works is defeated by
+anyone who captures a pairing exchange, and the scanner **sends scan data to
+any connected central regardless of encryption state anyway** (verified — see
+below), so the link cipher protects against passive sniffing only, and costs
+power-cycle robustness with this scanner. Real protection for the payload
+belongs at the application layer.
 
 ## Phase 0 answers
 
@@ -311,12 +117,14 @@ ordinary barcodes arrive whole — the 20-byte fragmentation the brief worried
 about does not exist. Reassembly is still implemented for longer payloads and
 for the case where the suffix is configured off.
 
-**3. Encryption / bonding — answered.** The scanner pairs **LE Legacy, Just
-Works** and rejects Secure Connections outright; confirmed from its own SMP
-Pairing Response in an HCI capture. It does **not** require bonding: with
-`SCANBRIDGE_BOND 0` and a wiped NVS, an unbonded plaintext link subscribes and
-receives scans normally. Bonding is kept as a deliberate trade-off, not a
-requirement — see above.
+**3. Encryption / bonding — answered, emphatically.** The scanner pairs **LE
+Legacy, Just Works** and rejects Secure Connections outright; confirmed from
+its own SMP Pairing Response in an HCI capture. It does not require bonding,
+it does not require encryption, and it does not even gate notifications on
+the CCCD: a buffered scan has been observed arriving on a link that was
+unencrypted, unpaired, *and* not yet subscribed. The firmware still writes
+the CCCD because that is what the spec says a client does, but the data path
+plainly does not depend on it.
 
 **4. Which side reconnects — answered.** The scanner advertises on its own after
 an idle disconnect or a power cycle, so the ESP32 is the central and
@@ -445,13 +253,43 @@ Three fixes:
   which makes escalation nearly free.
 
 One caveat, measured: when the scanner wedges mid-encryption, the *teardown* is
-slow and not ours to hurry. The watchdog terminates at 5 s, but the controller
-cannot complete the termination while the LL encryption procedure is pending
-with an unresponsive peer -- one observed cycle took 30 s (the SM timeout) plus
-10 s (LL response timeout) before the link actually died. Worst case observed,
-fully unattended: ~55 s from first connect to subscribed, against ~3 s when the
-scanner is healthy. The state machine recovers on its own either way; the dead
-air in the middle belongs to the peer.
+slow and not ours to hurry. The watchdog terminates (now at 3 s), but the
+controller cannot complete the termination while the LL encryption procedure is
+pending with an unresponsive peer — one observed cycle took 30 s (the SM
+timeout) plus 10 s (LL response timeout) before the link actually died. The
+watchdog therefore has a second phase: 2 s after a termination that has not
+completed, it resets the NimBLE host outright (`ble_hs_sched_reset()`, private
+but linked, same story as `ble_store_config_init`). WiFi and MQTT are
+untouched; BLE re-syncs and rescans in ~100 ms.
+
+### How the saga actually ended
+
+Every bond policy above turned out to be treatment for the wrong disease. The
+sequence of theories, each killed by a measurement:
+
+1. *Stale bond* — our stored LTK outliving the scanner's. Plausible, fixed
+   with deletion-and-re-pair, and yet fresh pairing then stalled identically
+   with nothing stored at all.
+2. *Setup procedure collision* — three concurrent procedures thrown at a
+   2013-era stack. Serialized (one in flight at a time, MTU after encryption);
+   good hygiene, kept; changed nothing.
+3. *The actual mechanism*: after a power-on, the scanner's **SMP simply stops
+   answering** — any pairing or encryption request meets silence until
+   something wakes its host, and a trigger pull is what does it. Its **ATT
+   layer keeps working the entire time**: during one "stalled pairing", a
+   trigger pull delivered a barcode notification over the unencrypted,
+   unsubscribed link, straight through to MQTT.
+
+So the fix was not a better pairing strategy. It was noticing that the only
+subsystem that fails is one the data path never needed, and removing it:
+`SCANBRIDGE_ENCRYPT 0`, connect → discover → subscribe, ~1 s, verified across
+scanner power cycles that defeated every pairing-based approach that day.
+
+Two residual quirks, both handled: after a power-on the scanner sometimes
+advertises its name from a transient random address that never completes a
+connection (the 5 s connect timeout bounds the cost, and the rescan finds the
+real one), and `BLE_GAP_EVENT_LINK_ESTAB` fires for failed connections too, so
+its status field must be checked before acting on it.
 
 The success path is logged too (`pairing requested, waiting for the scanner`).
 Without it, "pairing was requested and ignored" and "pairing was never
@@ -466,7 +304,7 @@ ambiguity that made this hard to find.
 | Advertised service | `0xFEEA` (16-bit, **not** a 128-bit custom UUID) |
 | Notify characteristic | `0x2AA1`, value handle 42, CCCD 43 |
 | Write characteristic | `0x2AA2`, value handle 47 (accepts writes, does nothing) |
-| Pairing | LE **Legacy**, Just Works; bonding optional, see `SCANBRIDGE_BOND` |
+| Pairing | LE **Legacy**, Just Works; entirely optional — data flows without encryption, and SMP goes silent after power-on until the host wakes |
 | ATT MTU | 185 |
 | Connection params | peripheral forces 20 ms interval, latency 0, 3 s timeout |
 | LE Data Length Extension | unsupported (`BLE_ERR_UNSUPP_REM_FEATURE`) |
@@ -644,7 +482,7 @@ the findings above were established:
 | Flag | Effect |
 |---|---|
 | `SCANBRIDGE_BLE 0` | WiFi only; the BLE stack is never started |
-| `SCANBRIDGE_BOND 0` | plaintext BLE link, no pairing |
+| `SCANBRIDGE_ENCRYPT 1` | pair fresh each connect (never stored); default is plaintext |
 
 Both radios share one front end, so when either misbehaves the first question is
 always whether it still misbehaves alone. Being able to answer that without

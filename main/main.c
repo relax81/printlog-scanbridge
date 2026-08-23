@@ -42,11 +42,16 @@
  * ble_gap_security_initiate() fails with a misleading ENOTSUP. */
 void ble_store_config_init(void);
 
+/* Also private but linked (ble_hs_priv.h). Schedules a full host reset: the
+ * controller is re-initialized, on_reset then on_sync fire, and scanning
+ * restarts from scratch. The nuclear option for a link the controller cannot
+ * tear down politely -- WiFi and MQTT are unaffected. */
+void ble_hs_sched_reset(int reason);
+
 static const char *TAG = "scanbridge";
 
-/* Set to 0 to skip pairing entirely and talk over a plaintext link. Used to
- * test whether the scanner actually requires bonding before it sends data. */
-#define SCANBRIDGE_BOND  1
+/* Set to 0 to skip pairing entirely and talk over a plaintext link. */
+#define SCANBRIDGE_ENCRYPT  0
 
 /* Set to 0 to leave BLE off and run the WiFi station alone. Both radios share
  * one front end, so when either misbehaves the first question is always
@@ -82,10 +87,17 @@ static uint16_t s_rx_cccd_handle;
  * forever. From the scanner's side it looked paired, which is the worst kind
  * of stuck: both ends believe something different and neither retries.
  */
-#define SETUP_TIMEOUT_MS  5000
+/* Healthy setup measures 1.1 s end to end and encryption specifically
+ * completes in under 400 ms, so three seconds is already generous. */
+#define SETUP_TIMEOUT_MS    3000
+/* How long a termination gets before we stop asking and reset the host.
+ * Observed twice: during a wedged encryption-start the terminate is accepted
+ * (rc 0) and then simply never happens, so this stays short. */
+#define TEARDOWN_GRACE_MS   2000
 
 static esp_timer_handle_t    s_setup_timer;
 static struct ble_npl_event  s_setup_fail_ev;
+static bool                  s_tearing_down;
 
 static char           s_buf[SCAN_BUF_LEN];
 static size_t         s_len;
@@ -182,23 +194,25 @@ static void led_init(void)
 
 static int64_t s_connect_us;
 
-/* Consecutive encryption failures against the scanner.
+/*
+ * There is no bond. Every connection pairs fresh, and nothing is stored.
  *
- * The two causes cannot be told apart from this side. A radio blip or a
- * half-asleep low-battery scanner produces a timeout and the right move is
- * to keep the bond and retry. A stale bond -- our LTK survived, the scanner's
- * copy did not, which its store evidently does not guarantee across a dead
- * battery -- produces *the same timeout*, because this stack does not reject
- * an unknown key, it just never answers, and the MIC failure that would
- * prove the key bad only surfaces if encrypted traffic actually flows.
+ * This replaced three successive bond-management policies, each of which
+ * fought the same measured fact: encryption with a stored key either
+ * completes in under 400 ms or wedges the scanner's stack entirely, because
+ * it drops its bond store on power-off and does not reject an unknown key --
+ * it just goes silent, with a teardown that can take 40 s to time out. Fresh
+ * Just Works pairing, meanwhile, succeeded every single time in ~300 ms with
+ * no interaction. A bond that saves 300 ms when it works and costs a
+ * stall-detect-reset cycle whenever the scanner has rebooted is not worth
+ * storing, and once nothing is stored, every connection is the same
+ * connection: connect, pair, discover, subscribe.
  *
- * Deleting on the first failure re-pairs needlessly on every blip. Never
- * deleting on timeouts loops forever on a stale bond (observed: a reconnect
- * attempt every watchdog period, indefinitely, until a scan happened to force
- * traffic and a MIC failure). So: tolerate one, escalate on the second.
- * Just Works pairing costs ~300 ms, so the escalation is nearly free. */
-static uint8_t s_enc_fails;
-static bool    s_awaiting_enc;
+ * What the encryption is still for: keeping scan payloads off the air in
+ * plaintext. What it is not: real security. LE Legacy Just Works is
+ * defeated by anyone who captures a pairing exchange, and one now happens on
+ * every connect. Genuine protection is the application layer's job.
+ */
 
 /* MTU first, then discovery from its callback: one GATT procedure in flight
  * at a time, always after encryption. */
@@ -236,9 +250,31 @@ static void setup_failed(struct ble_npl_event *ev)
     if (s_conn_handle == BLE_HS_CONN_HANDLE_NONE) {
         return;
     }
-    ESP_LOGW(TAG, "setup stalled %d ms after connecting; dropping the link",
-             SETUP_TIMEOUT_MS);
-    ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+
+    if (!s_tearing_down) {
+        /* First firing: ask politely, but verify the ask. The terminate can
+         * fail outright, and even when accepted the controller may be unable
+         * to complete it while an encryption-start is pending against a
+         * silent peer -- one observed wedge took 40 s to die on the SM and
+         * LL timers. Either way, arm a deadline for the polite route. */
+        s_tearing_down = true;
+        int rc = ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        ESP_LOGW(TAG, "setup stalled %d ms after connecting; "
+                      "terminate -> %d, %d ms to comply",
+                 SETUP_TIMEOUT_MS, rc, TEARDOWN_GRACE_MS);
+        esp_timer_start_once(s_setup_timer,
+                             (uint64_t)TEARDOWN_GRACE_MS * 1000);
+        return;
+    }
+
+    /* Second firing: still connected, so the polite route is wedged. Reset
+     * the host and do NO bookkeeping here: the reset aborts the pending
+     * procedures, and the ENC_CHANGE / DISCONNECT events that generates are
+     * real events that flow through the normal handlers -- verified in a
+     * capture. Counting here as well counted the same stall twice and
+     * deleted the bond a cycle early. */
+    ESP_LOGW(TAG, "link would not die; resetting the BLE host");
+    ble_hs_sched_reset(BLE_HS_ETIMEOUT);
 }
 
 static void setup_timer_cb(void *arg)
@@ -249,12 +285,14 @@ static void setup_timer_cb(void *arg)
 
 static void setup_watchdog_start(void)
 {
+    s_tearing_down = false;
     esp_timer_stop(s_setup_timer);
     esp_timer_start_once(s_setup_timer, (uint64_t)SETUP_TIMEOUT_MS * 1000);
 }
 
 static void setup_watchdog_stop(void)
 {
+    s_tearing_down = false;
     esp_timer_stop(s_setup_timer);
 }
 
@@ -485,7 +523,13 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
                  event->disc.addr.val[1], event->disc.addr.val[0],
                  event->disc.rssi);
         ble_gap_disc_cancel();
-        int rc = ble_gap_connect(s_own_addr_type, &event->disc.addr, 10000,
+        /* 5 s, not the leisurely default: after a power cycle the scanner
+         * has been seen advertising its name from a transient random address
+         * (f3:ff:30:00:35:00) that never completes a connection. The attempt
+         * has to time out before the rescan can find the real one, so its
+         * length is pure added downtime. At the ranges this runs at, a
+         * connect that has not completed in 5 s is not going to. */
+        int rc = ble_gap_connect(s_own_addr_type, &event->disc.addr, 5000,
                                  NULL, gap_event_cb, NULL);
         if (rc != 0) {
             ESP_LOGE(TAG, "connect failed: %d; rescanning", rc);
@@ -527,19 +571,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGW(TAG, "disconnected (reason 0x%x); rescanning",
                  event->disconnect.reason);
-        if (s_awaiting_enc) {
-            /* Encryption never resolved and ENC_CHANGE never fired, so the
-             * failure was not counted there. Count it here, or a peer that
-             * drops the link instead of answering starves the escalation. */
-            s_awaiting_enc = false;
-            s_enc_fails++;
-            if (s_enc_fails >= 2) {
-                ESP_LOGW(TAG, "second unresolved encryption attempt; "
-                              "deleting the bond");
-                ble_store_util_delete_peer(&event->disconnect.conn.peer_id_addr);
-                s_enc_fails = 0;
-            }
-        }
+
         s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
         s_len = 0;
         setup_watchdog_stop();
@@ -581,14 +613,12 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_ENC_CHANGE: {
         struct ble_gap_conn_desc d;
         int rc2 = ble_gap_conn_find(s_conn_handle, &d);
-        s_awaiting_enc = false;
         ESP_LOGI(TAG, "encryption change: status %d, encrypted=%d bonded=%d",
                  event->enc_change.status,
                  rc2 == 0 ? d.sec_state.encrypted : -1,
                  rc2 == 0 ? d.sec_state.bonded : -1);
         if (event->enc_change.status != 0) {
             int st = event->enc_change.status;
-
             /*
              * Only a key problem justifies throwing the bond away.
              *
@@ -605,47 +635,25 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
              * forces a needless re-pair, which is slower and likelier to fail
              * again for the same reason. Keep the key and just retry.
              */
-            bool key_problem = (st == BLE_HS_HCI_ERR(BLE_ERR_CONN_TERM_MIC)) ||
-                               (st >= BLE_HS_ERR_SM_PEER_BASE &&
-                                st < BLE_HS_ERR_SM_PEER_BASE + 0x100);
-            s_enc_fails++;
-
-            if ((key_problem || s_enc_fails >= 2) && rc2 == 0) {
-                ESP_LOGW(TAG, "encryption failed (0x%04x, attempt %u)%s; "
-                              "deleting the bond and pairing fresh", st,
-                         s_enc_fails,
-                         key_problem ? ": bad key" : "");
-                int drc = ble_store_util_delete_peer(&d.peer_id_addr);
-                ESP_LOGW(TAG, "bond delete -> %d", drc);
-                s_enc_fails = 0;
-            } else {
-                ESP_LOGW(TAG, "encryption failed (0x%04x); keeping the bond, "
-                              "one more try%s", st,
-                         st == BLE_HS_ETIMEOUT ? " -- scanner never answered"
-                                               : "");
-            }
+            /* Nothing is stored, so there is nothing to clean up: drop the
+             * link and the next connect pairs fresh by construction. */
+            ESP_LOGW(TAG, "encryption failed (0x%04x); reconnecting", st);
             ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
             return 0;
         }
-        s_enc_fails = 0;   /* consecutive means consecutive */
         begin_gatt();
         return 0;
     }
 
-    case BLE_GAP_EVENT_REPEAT_PAIRING:
-        /* Asymmetric bond loss: we still hold keys the scanner has forgotten.
-         * Retrying forever produces connect-then-drop loops, so drop our copy
-         * and let it pair fresh. Seen on the bench after its battery died. */
-        ESP_LOGW(TAG, "peer wants to re-pair; deleting our stale bond");
-        {
-            struct ble_gap_conn_desc d;
-            if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &d) == 0) {
-                ble_store_util_delete_peer(&d.peer_id_addr);
-            }
-        }
-        return BLE_GAP_REPEAT_PAIRING_RETRY;
-
     case BLE_GAP_EVENT_LINK_ESTAB: {
+        if (event->link_estab.status != 0) {
+            /* Fires for failed connections too -- observed after a connect
+             * timeout, where proceeding here meant calling
+             * security_initiate() on a link that does not exist. */
+            ESP_LOGW(TAG, "link establishment failed: %d",
+                     event->link_estab.status);
+            return 0;
+        }
         ESP_LOGI(TAG, "link established");
         /* No MTU exchange here. It used to fire before pairing, which put an
          * ATT request in flight while SMP was starting; begin_gatt() runs it
@@ -656,8 +664,8 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
          * CCCD write on a plaintext link, reports the CCCD as set, and then
          * never sends a notification -- indistinguishable from a healthy
          * idle link. NimBLE centrals do not encrypt on their own. */
-#if !SCANBRIDGE_BOND
-        ESP_LOGW(TAG, "SCANBRIDGE_BOND=0: skipping pairing, plaintext link");
+#if !SCANBRIDGE_ENCRYPT
+        ESP_LOGW(TAG, "SCANBRIDGE_ENCRYPT=0: plaintext link");
         begin_gatt();
         return 0;
 #endif
@@ -678,7 +686,6 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
              * ignored" and "pairing was never requested" produce identical
              * output, which is exactly the ambiguity that made this hard to
              * find. The watchdog covers the peer never replying. */
-            s_awaiting_enc = true;
             ESP_LOGI(TAG, "pairing requested, waiting for the scanner");
         }
         return 0;
@@ -700,7 +707,11 @@ static void start_scan(void)
     };
     int rc = ble_gap_disc(s_own_addr_type, BLE_HS_FOREVER, &p,
                           gap_event_cb, NULL);
-    if (rc != 0) {
+    if (rc == BLE_HS_ENOTSYNCED) {
+        /* Mid-reset. Not an error: on_sync restarts scanning the moment the
+         * host is back, so there is nothing to do but not panic. */
+        ESP_LOGI(TAG, "host resetting; scan restarts on sync");
+    } else if (rc != 0) {
         ESP_LOGE(TAG, "ble_gap_disc failed: %d", rc);
     } else {
         ESP_LOGI(TAG, "scanning for %s", SCANNER_NAME);
@@ -711,7 +722,14 @@ static void start_scan(void)
 
 static void on_reset(int reason)
 {
+    /* Fires for our own scheduled reset and for a genuine controller fault
+     * alike. Connection state is gone either way; on_sync follows and
+     * restarts scanning, so all this has to do is not lie about the state. */
     ESP_LOGW(TAG, "NimBLE host reset, reason %d", reason);
+    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    s_len = 0;
+    setup_watchdog_stop();
+    LED_SEARCHING();
 }
 
 static void on_sync(void)
@@ -809,13 +827,15 @@ void app_main(void)
 
     ble_hs_cfg.reset_cb = on_reset;
     ble_hs_cfg.sync_cb = on_sync;
-    /* Just Works: the scanner has no display or keyboard. */
+    /* Just Works: the scanner has no display or keyboard. No bonding and no
+     * key distribution -- the session key encrypts this connection and dies
+     * with it, which is the whole design. */
     ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
-    ble_hs_cfg.sm_bonding = 1;
+    ble_hs_cfg.sm_bonding = 0;
     ble_hs_cfg.sm_sc = 0;      /* the scanner is a 4.0/4.1-era stack */
     ble_hs_cfg.sm_mitm = 0;
-    ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
-    ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_our_key_dist = 0;
+    ble_hs_cfg.sm_their_key_dist = 0;
     ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
     ble_store_config_init();
 
