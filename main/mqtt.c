@@ -40,8 +40,12 @@ static const char *TAG = "scanbridge.mqtt";
 #define NVS_NS      "sb_mqtt"
 #define NVS_KEY_SEQ "seq"
 
+/* No sequence number here: it is assigned by the publisher task, not at
+ * enqueue time. next_seq() commits to NVS once per block, and mqtt_publish_scan
+ * runs on the NimBLE host task -- so allocating there put a flash erase in the
+ * BLE path every hundredth scan, which is exactly what this queue exists to
+ * prevent. Numbering at publish also keeps next_seq() single-threaded. */
 typedef struct {
-    uint32_t seq;
     int64_t  uptime_ms;
     uint16_t len;
     char     code[];
@@ -55,6 +59,14 @@ static char                  s_topic_verdict[TOPIC_MAX];
 
 static esp_mqtt_client_handle_t s_client;
 static QueueHandle_t         s_queue;
+
+/* Set by the MQTT event task, acted on by the publisher task. All publishing
+ * happens on that one task on purpose: MQTT 5's set-property-then-publish pair
+ * is client-global and not atomic, so two publishing callers can steal each
+ * other's properties. A mutex would fix that and introduce a deadlock -- the
+ * event handler runs on esp-mqtt's own task, which holds an internal API lock
+ * that esp_mqtt_client_publish() also wants. One publisher, no lock. */
+static volatile bool         s_need_status;
 static volatile bool         s_up;
 static volatile bool         s_enabled;
 static bool                  s_started;
@@ -212,7 +224,18 @@ static void publish_status(bool online)
      * exists and what state it is in. The offline copy is registered as the
      * will, so this same topic carries the answer whether the device said
      * goodbye or simply vanished. */
+    /* Explicitly empty rather than inheriting whatever was last set. */
+    esp_mqtt5_publish_property_config_t none = { 0 };
+    esp_mqtt5_client_set_publish_property(s_client, &none);
     esp_mqtt_client_publish(s_client, s_topic_status, msg, 0, 1, 1);
+}
+
+static void pump_status(void)
+{
+    if (s_need_status && s_up) {
+        s_need_status = false;
+        publish_status(true);
+    }
 }
 
 static void publisher_task(void *arg)
@@ -222,8 +245,12 @@ static void publisher_task(void *arg)
     char escaped[512];
 
     for (;;) {
+        pump_status();
+
         scan_item_t *item;
-        if (xQueueReceive(s_queue, &item, portMAX_DELAY) != pdTRUE) {
+        /* Timed, not indefinite: this wait doubles as the poll for a pending
+         * status publish. */
+        if (xQueueReceive(s_queue, &item, pdMS_TO_TICKS(250)) != pdTRUE) {
             continue;
         }
 
@@ -233,19 +260,24 @@ static void publisher_task(void *arg)
         while (!s_up) {
             vTaskDelay(pdMS_TO_TICKS(250));
         }
+        pump_status();   /* the link may have come back while we waited */
 
         if (!json_escape(item->code, item->len, escaped, sizeof(escaped))) {
-            ESP_LOGE(TAG, "seq %" PRIu32 " too long to encode, dropping",
-                     item->seq);
+            ESP_LOGE(TAG, "scan too long to encode, dropping");
             s_dropped++;
             free(item);
             continue;
         }
 
+        /* Numbered here, on this task only, and only once there is a link to
+         * send it on -- so a scan that waits out an outage keeps its place in
+         * the ordering without burning a number per retry. */
+        uint32_t seq = next_seq();
+
         int n = snprintf(payload, sizeof(payload),
                          "{\"seq\":%" PRIu32 ",\"id\":\"%s\","
                          "\"code\":\"%s\",\"uptime_ms\":%lld}",
-                         item->seq, s_id, escaped, item->uptime_ms);
+                         seq, s_id, escaped, item->uptime_ms);
 
         /* MQTT 5 request/response. The backend learns where to reply and how
          * to label the reply, so a verdict is matched to its scan by the
@@ -255,7 +287,7 @@ static void publisher_task(void *arg)
          * Message expiry matters more than it looks: a scan that has sat in
          * the broker for an hour should be dropped, not delivered late and
          * acted on as though it were current. */
-        uint32_t be_seq = __builtin_bswap32(item->seq);
+        uint32_t be_seq = __builtin_bswap32(seq);
         esp_mqtt5_publish_property_config_t props = {
             .payload_format_indicator = 1,   /* UTF-8, and it really is */
             .message_expiry_interval = CONFIG_SCANBRIDGE_MQTT_SCAN_EXPIRY_S,
@@ -270,8 +302,7 @@ static void publisher_task(void *arg)
         int mid = esp_mqtt_client_publish(s_client, s_topic_scan, payload, n,
                                           1, 0);
         if (mid < 0) {
-            ESP_LOGW(TAG, "publish of seq %" PRIu32 " failed, retrying",
-                     item->seq);
+            ESP_LOGW(TAG, "publish of seq %" PRIu32 " failed, retrying", seq);
             vTaskDelay(pdMS_TO_TICKS(500));
             /* Put it back at the front of the line rather than dropping it. */
             if (xQueueSendToFront(s_queue, &item, 0) != pdTRUE) {
@@ -282,8 +313,8 @@ static void publisher_task(void *arg)
         }
 
         s_sent++;
-        pending_add(item->seq);
-        ESP_LOGI(TAG, "published seq %" PRIu32 " (%d bytes)", item->seq, n);
+        pending_add(seq);
+        ESP_LOGI(TAG, "published seq %" PRIu32 " (%d bytes)", seq, n);
         free(item);
     }
 }
@@ -301,7 +332,8 @@ static void on_mqtt_event(void *arg, esp_event_base_t base,
     case MQTT_EVENT_CONNECTED:
         s_up = true;
         ESP_LOGI(TAG, "connected as %s", s_id);
-        publish_status(true);
+        /* Queued, not published here: publishing belongs to one task. */
+        s_need_status = true;
         /* Retained config arrives immediately on subscribe, so there is no
          * request/response dance at startup. */
         esp_mqtt_client_subscribe(s_client, s_topic_config, 1);
@@ -325,9 +357,16 @@ static void on_mqtt_event(void *arg, esp_event_base_t base,
             if (ms >= 0) {
                 s_verdicts++;
                 s_verdict_ms_total += (uint32_t)ms;
+                ESP_LOGI(TAG, "verdict for seq %" PRIu32 " after %" PRId32
+                              " ms: %.*s", seq, ms, e->data_len, e->data);
+            } else {
+                /* Not one we are still holding: a second verdict for a scan
+                 * the broker redelivered under QoS 1, or one that arrived
+                 * after the ring wrapped. Printing the sentinel as a duration
+                 * produced "after -1 ms", which reads like a measurement. */
+                ESP_LOGI(TAG, "verdict for seq %" PRIu32 " (duplicate or "
+                              "late): %.*s", seq, e->data_len, e->data);
             }
-            ESP_LOGI(TAG, "verdict for seq %" PRIu32 " after %" PRId32
-                          " ms: %.*s", seq, ms, e->data_len, e->data);
         } else {
             ESP_LOGI(TAG, "config: %.*s", e->data_len, e->data);
         }
@@ -456,7 +495,6 @@ bool mqtt_publish_scan(const char *code, size_t len)
         s_dropped++;
         return false;
     }
-    item->seq = next_seq();
     item->uptime_ms = esp_timer_get_time() / 1000;
     item->len = (uint16_t)len;
     memcpy(item->code, code, len);
@@ -465,7 +503,7 @@ bool mqtt_publish_scan(const char *code, size_t len)
      * full queue means the backlog is real and the operator needs to know,
      * which is the caller's job to signal. */
     if (xQueueSend(s_queue, &item, 0) != pdTRUE) {
-        ESP_LOGE(TAG, "queue full, dropped seq %" PRIu32, item->seq);
+        ESP_LOGE(TAG, "queue full, dropped a scan (%u bytes)", item->len);
         s_dropped++;
         free(item);
         return false;

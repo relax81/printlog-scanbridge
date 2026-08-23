@@ -99,10 +99,25 @@ static esp_timer_handle_t    s_setup_timer;
 static struct ble_npl_event  s_setup_fail_ev;
 static bool                  s_tearing_down;
 
-static char           s_buf[SCAN_BUF_LEN];
-static size_t         s_len;
-static TimerHandle_t  s_idle_timer;
-static uint32_t       s_scan_count;
+/*
+ * Reassembly state, owned exclusively by the NimBLE host task.
+ *
+ * It did not used to be. The idle flush was a FreeRTOS timer, so emit_scan()
+ * could run on the timer service task while feed() ran on the host task --
+ * and since NimBLE is pinned to core 0 while the timer task has no affinity,
+ * those are not merely interleaved, they execute in parallel on two cores.
+ * Both touch s_buf and s_len, and both reached next_seq(), so a fragmented
+ * scan arriving as the flush fired could tear the payload or hand out a
+ * duplicate sequence number -- the one thing the dedupe design must never do.
+ *
+ * The flush now posts a NimBLE event instead, so every path into emit_scan()
+ * is serialized on the host task, the same trick the setup watchdog uses.
+ */
+static char                  s_buf[SCAN_BUF_LEN];
+static size_t                s_len;
+static esp_timer_handle_t    s_idle_timer;
+static struct ble_npl_event  s_idle_flush_ev;
+static uint32_t              s_scan_count;
 
 static void start_scan(void);
 static void begin_gatt(void);
@@ -189,6 +204,12 @@ static void led_init(void)
     };
     ESP_ERROR_CHECK(esp_timer_create(&targs, &s_led_off_timer));
     s_led_lock = xSemaphoreCreateMutex();
+    if (s_led_lock == NULL) {
+        /* led_show() would take a null mutex on every state change. */
+        ESP_LOGW(TAG, "LED mutex alloc failed; disabling the LED");
+        s_led = NULL;
+        return;
+    }
     LED_SEARCHING();
 }
 
@@ -325,14 +346,26 @@ static void emit_scan(void)
              ++s_scan_count, (unsigned)n, s_buf);
 }
 
-static void idle_flush_cb(TimerHandle_t t)
+/* Timer task -> host task. Nothing but the hop happens here. */
+static void idle_flush_fn(struct ble_npl_event *ev)
 {
-    (void)t;
+    (void)ev;
     emit_scan();
+}
+
+static void idle_flush_cb(void *arg)
+{
+    (void)arg;
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &s_idle_flush_ev);
 }
 
 static void feed(const uint8_t *data, uint16_t len)
 {
+    if (len == 0) {
+        /* A zero-length notification is legal, and the terminator check
+         * below would read data[-1] on one. */
+        return;
+    }
     if (s_len + len >= sizeof(s_buf)) {
         ESP_LOGW(TAG, "reassembly buffer full, dropping %u bytes", len);
         s_len = 0;
@@ -341,11 +374,11 @@ static void feed(const uint8_t *data, uint16_t len)
     memcpy(s_buf + s_len, data, len);
     s_len += len;
 
-    xTimerStop(s_idle_timer, 0);
+    esp_timer_stop(s_idle_timer);
     if (data[len - 1] == '\r' || data[len - 1] == '\n') {
         emit_scan();
     } else {
-        xTimerStart(s_idle_timer, 0);
+        esp_timer_start_once(s_idle_timer, (uint64_t)IDLE_FLUSH_MS * 1000);
     }
 }
 
@@ -619,22 +652,6 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
                  rc2 == 0 ? d.sec_state.bonded : -1);
         if (event->enc_change.status != 0) {
             int st = event->enc_change.status;
-            /*
-             * Only a key problem justifies throwing the bond away.
-             *
-             * 0x023D is HCI "Connection Terminated Due to MIC Failure": our
-             * stored LTK no longer matches the peer's. The scanner's bond
-             * table is tiny (probably one slot), so bonding it to anything
-             * else silently evicts us while we keep a key we think is good.
-             * Retrying with that key loops forever. Anything in the SM peer
-             * range means the scanner actively rejected our credentials, which
-             * is the same story.
-             *
-             * A timeout is not that. The scanner simply never answered --
-             * observed with a low battery -- and deleting the bond there
-             * forces a needless re-pair, which is slower and likelier to fail
-             * again for the same reason. Keep the key and just retry.
-             */
             /* Nothing is stored, so there is nothing to clean up: drop the
              * link and the next connect pairs fresh by construction. */
             ESP_LOGW(TAG, "encryption failed (0x%04x); reconnecting", st);
@@ -805,10 +822,16 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(esp_timer_create(&sargs, &s_setup_timer));
 
-    s_idle_timer = xTimerCreate("scanflush", pdMS_TO_TICKS(IDLE_FLUSH_MS),
-                                pdFALSE, NULL, idle_flush_cb);
+    const esp_timer_create_args_t iargs = {
+        .callback = idle_flush_cb, .name = "scanflush",
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&iargs, &s_idle_timer));
+
     TimerHandle_t hb = xTimerCreate("heartbeat", pdMS_TO_TICKS(20000),
                                     pdTRUE, NULL, heartbeat_cb);
+    /* Unchecked, xTimerStart() on a null handle faults inside FreeRTOS with
+     * a backtrace that says nothing about the allocation that failed. */
+    ESP_ERROR_CHECK(hb != NULL ? ESP_OK : ESP_ERR_NO_MEM);
     xTimerStart(hb, 0);
 
 #if !SCANBRIDGE_BLE
@@ -824,6 +847,7 @@ void app_main(void)
      * the event from NimBLE's own pools, so calling this earlier faults on a
      * null pool and boot-loops. */
     ble_npl_event_init(&s_setup_fail_ev, setup_failed, NULL);
+    ble_npl_event_init(&s_idle_flush_ev, idle_flush_fn, NULL);
 
     ble_hs_cfg.reset_cb = on_reset;
     ble_hs_cfg.sync_cb = on_sync;
