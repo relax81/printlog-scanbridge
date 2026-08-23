@@ -17,6 +17,7 @@
  * purposes -- 0x2AA1 is officially "Magnetic Flux Density - 3D". Tools that
  * pretty-print SIG names will mislabel them.
  */
+#include <stdbool.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -70,12 +71,29 @@ static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static uint16_t s_rx_val_handle;
 static uint16_t s_rx_cccd_handle;
 
+/*
+ * Connection setup has to finish, or be abandoned.
+ *
+ * Between LINK_ESTAB and a confirmed CCCD write the firmware is waiting on the
+ * peer for several things in turn: a pairing response, then discovery
+ * responses, then a descriptor write. Nothing in that chain had a timeout, so
+ * a peer that connects and then stops answering -- observed with a scanner low
+ * on battery -- left the link up, the LED amber, and the state machine parked
+ * forever. From the scanner's side it looked paired, which is the worst kind
+ * of stuck: both ends believe something different and neither retries.
+ */
+#define SETUP_TIMEOUT_MS  10000
+
+static esp_timer_handle_t    s_setup_timer;
+static struct ble_npl_event  s_setup_fail_ev;
+
 static char           s_buf[SCAN_BUF_LEN];
 static size_t         s_len;
 static TimerHandle_t  s_idle_timer;
 static uint32_t       s_scan_count;
 
 static void start_scan(void);
+static void setup_watchdog_stop(void);
 static int on_cccd_read(uint16_t conn, const struct ble_gatt_error *err,
                         struct ble_gatt_attr *attr, void *arg);
 
@@ -160,6 +178,40 @@ static void led_init(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* connection-setup watchdog                                           */
+
+/* Runs on the NimBLE host task, not the timer task: a GATT call from the
+ * timer task crashed the host earlier in this project, and ble_gap_terminate
+ * belongs on the same task as everything else touching the connection. */
+static void setup_failed(struct ble_npl_event *ev)
+{
+    (void)ev;
+    if (s_conn_handle == BLE_HS_CONN_HANDLE_NONE) {
+        return;
+    }
+    ESP_LOGW(TAG, "setup stalled %d ms after connecting; dropping the link",
+             SETUP_TIMEOUT_MS);
+    ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+}
+
+static void setup_timer_cb(void *arg)
+{
+    (void)arg;
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &s_setup_fail_ev);
+}
+
+static void setup_watchdog_start(void)
+{
+    esp_timer_stop(s_setup_timer);
+    esp_timer_start_once(s_setup_timer, (uint64_t)SETUP_TIMEOUT_MS * 1000);
+}
+
+static void setup_watchdog_stop(void)
+{
+    esp_timer_stop(s_setup_timer);
+}
+
+/* ------------------------------------------------------------------ */
 /* barcode reassembly                                                  */
 
 static void emit_scan(void)
@@ -224,6 +276,7 @@ static int on_cccd_written(uint16_t conn, const struct ble_gatt_error *err,
         ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
         return 0;
     }
+    setup_watchdog_stop();
     LED_LINKED();
     /* Read the CCCD back: a write that returns success is not proof the
      * peripheral stored it. */
@@ -402,6 +455,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         s_rx_val_handle = 0;
         s_rx_cccd_handle = 0;
         ESP_LOGI(TAG, "connected, handle %u", s_conn_handle);
+        setup_watchdog_start();
 
         /* The scanner asks for a 7.5 ms interval with slave latency 100 and a
          * 3 s supervision timeout. That is a lot of radio contention and only
@@ -428,6 +482,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
                  event->disconnect.reason);
         s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
         s_len = 0;
+        setup_watchdog_stop();
         LED_SEARCHING();
         start_scan();
         return 0;
@@ -471,17 +526,39 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
                  rc2 == 0 ? d.sec_state.encrypted : -1,
                  rc2 == 0 ? d.sec_state.bonded : -1);
         if (event->enc_change.status != 0) {
-            /* 0x023D is HCI "Connection Terminated Due to MIC Failure": our
+            int st = event->enc_change.status;
+
+            /*
+             * Only a key problem justifies throwing the bond away.
+             *
+             * 0x023D is HCI "Connection Terminated Due to MIC Failure": our
              * stored LTK no longer matches the peer's. The scanner's bond
              * table is tiny (probably one slot), so bonding it to anything
              * else silently evicts us while we keep a key we think is good.
-             * Retrying with that key loops forever -- delete it and re-pair. */
-            ESP_LOGW(TAG, "encryption failed (0x%04x); deleting stale bond",
-                     event->enc_change.status);
-            if (rc2 == 0) {
+             * Retrying with that key loops forever. Anything in the SM peer
+             * range means the scanner actively rejected our credentials, which
+             * is the same story.
+             *
+             * A timeout is not that. The scanner simply never answered --
+             * observed with a low battery -- and deleting the bond there
+             * forces a needless re-pair, which is slower and likelier to fail
+             * again for the same reason. Keep the key and just retry.
+             */
+            bool key_problem = (st == BLE_HS_HCI_ERR(BLE_ERR_CONN_TERM_MIC)) ||
+                               (st >= BLE_HS_ERR_SM_PEER_BASE &&
+                                st < BLE_HS_ERR_SM_PEER_BASE + 0x100);
+
+            if (key_problem && rc2 == 0) {
+                ESP_LOGW(TAG, "encryption failed (0x%04x): bad key; "
+                              "deleting stale bond", st);
                 int drc = ble_store_util_delete_peer(&d.peer_id_addr);
                 ESP_LOGW(TAG, "bond delete -> %d; will re-pair on reconnect",
                          drc);
+            } else {
+                ESP_LOGW(TAG, "encryption failed (0x%04x)%s; keeping the bond "
+                              "and retrying", st,
+                         st == BLE_HS_ETIMEOUT ? " -- scanner never answered"
+                                               : "");
             }
             ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
             return 0;
@@ -521,11 +598,25 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         return 0;
 #endif
         int sec = ble_gap_security_initiate(s_conn_handle);
-        if (sec != 0 && sec != BLE_HS_EALREADY) {
+        if (sec == BLE_HS_EALREADY) {
+            /* Already encrypted, so no ENC_CHANGE is coming -- and discovery
+             * only ever started from that event. This was a dead end: the
+             * link stayed up, unsubscribed, amber, indefinitely. */
+            ESP_LOGI(TAG, "already encrypted; going straight to discovery");
+            ble_gattc_disc_svc_by_uuid(s_conn_handle,
+                                       BLE_UUID16_DECLARE(UUID_SVC_DATA),
+                                       on_svc, NULL);
+        } else if (sec != 0) {
             /* Do not carry on unencrypted: the link would look healthy and
              * deliver nothing. Drop it and let the reconnect path retry. */
             ESP_LOGE(TAG, "security_initiate failed: %d; dropping link", sec);
             ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        } else {
+            /* Logged on success too: without it, "pairing was requested and
+             * ignored" and "pairing was never requested" produce identical
+             * output, which is exactly the ambiguity that made this hard to
+             * find. The watchdog covers the peer never replying. */
+            ESP_LOGI(TAG, "pairing requested, waiting for the scanner");
         }
         return 0;
     }
@@ -628,6 +719,11 @@ void app_main(void)
     wifi_start();
     mqtt_start();
 
+    const esp_timer_create_args_t sargs = {
+        .callback = setup_timer_cb, .name = "ble_setup",
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&sargs, &s_setup_timer));
+
     s_idle_timer = xTimerCreate("scanflush", pdMS_TO_TICKS(IDLE_FLUSH_MS),
                                 pdFALSE, NULL, idle_flush_cb);
     TimerHandle_t hb = xTimerCreate("heartbeat", pdMS_TO_TICKS(20000),
@@ -642,6 +738,12 @@ void app_main(void)
     ESP_LOGI(TAG, "build: NIMBLE_BLE_SM=%d SM_LEGACY=%d SM_SC=%d",
              NIMBLE_BLE_SM, MYNEWT_VAL(BLE_SM_LEGACY), MYNEWT_VAL(BLE_SM_SC));
     ESP_ERROR_CHECK(nimble_port_init());
+
+    /* After nimble_port_init(), not before: the FreeRTOS npl port allocates
+     * the event from NimBLE's own pools, so calling this earlier faults on a
+     * null pool and boot-loops. */
+    ble_npl_event_init(&s_setup_fail_ev, setup_failed, NULL);
+
     ble_hs_cfg.reset_cb = on_reset;
     ble_hs_cfg.sync_cb = on_sync;
     /* Just Works: the scanner has no display or keyboard. */

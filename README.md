@@ -400,6 +400,46 @@ produces a scannable one.
 
 `%%SpecCodeAA` is the way back to HID mode. Render it before you need it.
 
+### "Paired but amber": connection setup had no timeout
+
+The symptom: connect to a bridge that has been running a while, the scanner's
+own indicator shows paired, but the LED stays amber and nothing is received.
+Scanning a code makes the scanner drop and reconnect, and the second attempt
+works.
+
+Setup runs as a chain, each step waiting on the peer:
+
+```
+LINK_ESTAB -> security_initiate() -> ENC_CHANGE -> discover -> write CCCD -> linked
+```
+
+Nothing in it had a timeout. A scanner that accepts the connection and then
+never answers the pairing request -- seen with a low battery -- left the link
+up at the link layer, which is why it reads as paired from its side, while the
+firmware sat waiting for an event that was never coming. Both ends believed
+something different and neither retried, which is the worst kind of stuck.
+
+Three fixes:
+
+- **A setup watchdog.** Ten seconds from connect to subscribed, or the link is
+  dropped and the scan restarts. The failure is now a logged blip instead of a
+  permanent state.
+- **`BLE_HS_EALREADY` was a dead end.** Discovery only ever started from
+  `ENC_CHANGE`, so if the link was *already* encrypted -- when
+  `security_initiate()` returns `EALREADY` and no event follows -- the same
+  hang occurred for a completely different reason. It now goes straight to
+  discovery.
+- **Bond deletion was too eager.** Any encryption failure deleted the bond.
+  A timeout is not a bad key: the scanner simply never answered, and throwing
+  the bond away forces a needless re-pair that is slower and just as likely to
+  time out again. Deletion is now scoped to HCI MIC failure and the SM peer
+  error range, which are the cases that really do mean the key is wrong.
+
+The success path is logged too (`pairing requested, waiting for the scanner`).
+Without it, "pairing was requested and ignored" and "pairing was never
+requested" produced identical output -- no output -- which is exactly the
+ambiguity that made this hard to find.
+
 ## Device facts
 
 | | |
