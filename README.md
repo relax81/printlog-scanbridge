@@ -539,6 +539,21 @@ connected to 192.0.2.10:1883, waiting for scans
 `--json` emits one object per line for piping. It needs only `paho-mqtt`, which
 the shebang fetches through `uv` — there is nothing to install.
 
+## scanbridge-verdict
+
+A stand-in backend, so the accept/reject path and its timing can be exercised
+without one. It answers every scan using the Response Topic and Correlation
+Data the device nominated.
+
+```sh
+./tools/scanbridge-verdict                      # accept everything
+./tools/scanbridge-verdict --reject-prefix BAD  # reject codes starting BAD
+./tools/scanbridge-verdict --delay-ms 250       # simulate a slow backend
+```
+
+The rejection rule is deliberately trivial. The point is the timing and the
+round trip, not the business logic.
+
 ## Partitions
 
 `partitions.csv` replaces the stock single-app table. The default gives the app
