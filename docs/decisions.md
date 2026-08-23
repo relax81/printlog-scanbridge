@@ -18,6 +18,37 @@ had produced a flash-backed queue requirement, an "offline, keep going"
 operator state, and an hour-long scan expiry. All three were wrong, and none of
 them looked wrong until the premise was said out loud.
 
+## The verdict is an LED command, not a judgement
+
+The firmware used to receive `{"ok": bool}` and decide for itself that
+acceptance meant a green pulse and rejection a latched red. That put the policy
+in the one place that needs a reflash to change, on a device whose whole point
+is that a host can think for it.
+
+The verdict now carries `color`, `brightness`, `blink` and `sustain`, and `ok`
+is gone. The backend decides what an answer looks like; the firmware renders
+it. This makes the bridge *more* general rather than more specific — the same
+firmware can drive a warehouse accept/reject workflow, a three-state sorting
+task, or anything else, without being touched.
+
+Two guard rails, both of which exist because the LED is the only output an
+operator has:
+
+- **Every field is clamped.** `blink: 255` at a 140 ms half-period is a device
+  that appears dead for over a minute. There is no keyboard and no way to
+  rescue it in the field, so nothing reachable from the network may put it in a
+  state it cannot leave.
+- **A verdict may not render as darkness.** `#000000`, or any colour scaled to
+  nothing by `brightness: 0`, would leave the LED off *and held*, since a
+  latched verdict outranks the ready state. Dark is how a dead device looks.
+  Found by testing `brightness: -50`, which clamped to zero exactly as designed
+  and produced something indistinguishable from a crash.
+
+An unparseable verdict shows amber and latches. It must resemble neither
+approval nor a clean rejection: "the backend said no" and "we could not read
+what the backend said" are different problems and the operator needs to tell
+them apart.
+
 ## The queue is a jitter buffer, not a store
 
 This device is **not a data logger**. Every scan needs an accept/reject answer,

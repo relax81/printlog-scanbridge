@@ -439,6 +439,97 @@ static void publisher_task(void *arg)
     }
 }
 
+/*
+ * Every field is clamped, and that is the point rather than defensiveness for
+ * its own sake. The device has no keyboard and no way to be rescued in the
+ * field: a backend that sends blink=255 would produce something that looks
+ * dead for a minute, and a brightness of 9999 would wrap to whatever the low
+ * byte happened to be. Neither should be reachable from the network.
+ */
+#define FB_MAX_BLINK        10
+#define FB_MAX_SUSTAIN_MS   60000
+
+static uint8_t clamp_u8(double v, uint8_t hi)
+{
+    if (!(v > 0)) {         /* also catches NaN */
+        return 0;
+    }
+    return v > hi ? hi : (uint8_t)v;
+}
+
+/* "#RRGGBB" only. Six hex digits after a hash, nothing else -- named colours
+ * and shorthand would need a table the device has no reason to carry. */
+static bool parse_hex_colour(const char *s, uint8_t *r, uint8_t *g, uint8_t *b)
+{
+    if (s == NULL || s[0] != '#' || strlen(s) != 7) {
+        return false;
+    }
+    char *end = NULL;
+    unsigned long v = strtoul(s + 1, &end, 16);
+    if (end == NULL || *end != '\0') {
+        return false;
+    }
+    *r = (v >> 16) & 0xff;
+    *g = (v >> 8) & 0xff;
+    *b = v & 0xff;
+    return true;
+}
+
+static void parse_feedback(const cJSON *root, uplink_feedback_t *fb)
+{
+    uint8_t r, g, b;
+    const cJSON *c = cJSON_GetObjectItemCaseSensitive(root, "color");
+    if (!cJSON_IsString(c) || !parse_hex_colour(c->valuestring, &r, &g, &b)) {
+        /* Leave the amber default in place: a verdict whose colour we cannot
+         * read is not a verdict we should render as if we could. */
+        ESP_LOGW(TAG, "verdict has no usable colour; showing amber");
+        return;
+    }
+
+    /* Brightness scales the colour here rather than at the LED, so the rest of
+     * the firmware only ever deals in final RGB. Default 40% -- the panel is
+     * viewed from inches away and full scale is genuinely unpleasant. */
+    double pct = 40.0;
+    const cJSON *br = cJSON_GetObjectItemCaseSensitive(root, "brightness");
+    if (cJSON_IsNumber(br)) {
+        pct = br->valuedouble;
+        if (pct < 0) pct = 0;
+        if (pct > 100) pct = 100;
+    }
+    uint8_t sr = clamp_u8(r * pct / 100.0, 255);
+    uint8_t sg = clamp_u8(g * pct / 100.0, 255);
+    uint8_t sb = clamp_u8(b * pct / 100.0, 255);
+
+    /*
+     * A verdict must never render as darkness.
+     *
+     * "#000000", or any colour scaled to nothing by brightness 0, would leave
+     * the LED off -- and held, since a latched verdict outranks the ready
+     * state. A dark device is how a dead one looks, and the whole point of an
+     * idle blue rather than off is that those two must not be confusable.
+     * Found by sending brightness -50, which clamped to 0 exactly as designed
+     * and produced a device that appeared broken.
+     */
+    if ((sr | sg | sb) == 0) {
+        ESP_LOGW(TAG, "verdict renders as black; showing amber instead");
+        return;   /* leaves the amber default in place */
+    }
+
+    fb->r = sr;
+    fb->g = sg;
+    fb->b = sb;
+
+    const cJSON *bl = cJSON_GetObjectItemCaseSensitive(root, "blink");
+    fb->blink = cJSON_IsNumber(bl) ? clamp_u8(bl->valuedouble, FB_MAX_BLINK) : 0;
+
+    const cJSON *su = cJSON_GetObjectItemCaseSensitive(root, "sustain");
+    fb->sustain_ms = 0;
+    if (cJSON_IsNumber(su) && su->valuedouble > 0) {
+        fb->sustain_ms = su->valuedouble > FB_MAX_SUSTAIN_MS
+                       ? FB_MAX_SUSTAIN_MS : (uint32_t)su->valuedouble;
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* events                                                              */
 
@@ -498,31 +589,32 @@ static void on_mqtt_event(void *arg, esp_event_base_t base,
                 seq = __builtin_bswap32(seq);
             }
             /*
-             * Parsed with cJSON rather than a strstr for "ok":true. The
-             * payload comes from a backend this firmware does not control,
-             * and a substring match would read {"note":"ok:true"} as an
-             * acceptance. A rejection is the one answer that must never be
-             * misread as approval, so an unparseable verdict is a rejection.
+             * The verdict is a rendering instruction, not a judgement. Parsed
+             * with cJSON rather than a substring match because the payload
+             * comes from a backend this firmware does not control, and
+             * {"note":"color:green"} must not set a colour.
+             *
+             * The default is amber, latched: an unreadable verdict must not
+             * resemble approval, and must not resemble a clean rejection
+             * either. Those are different problems and an operator has to be
+             * able to tell them apart.
              */
-            bool accepted = false;
-            const char *reason = NULL;
-            size_t reason_len = 0;
+            uplink_feedback_t fb = {
+                .r = 70, .g = 30, .b = 0,   /* amber */
+                .blink = 0,
+                .sustain_ms = 0,            /* latched */
+            };
+
             cJSON *root = cJSON_ParseWithLength(e->data, e->data_len);
-            if (root != NULL) {
-                cJSON *ok = cJSON_GetObjectItemCaseSensitive(root, "ok");
-                accepted = cJSON_IsTrue(ok);
-                cJSON *r = cJSON_GetObjectItemCaseSensitive(root, "reason");
-                if (cJSON_IsString(r) && r->valuestring != NULL) {
-                    reason = r->valuestring;
-                    reason_len = strlen(reason);
-                }
+            if (root == NULL) {
+                ESP_LOGE(TAG, "unparseable verdict; showing amber");
             } else {
-                ESP_LOGE(TAG, "unparseable verdict; treating as a rejection");
+                parse_feedback(root, &fb);
+                cJSON_Delete(root);
             }
-            if (s_cb.on_verdict) {
-                s_cb.on_verdict(accepted, reason, reason_len);
+            if (s_cb.on_feedback) {
+                s_cb.on_feedback(&fb);
             }
-            cJSON_Delete(root);
 
             int32_t ms = pending_take(seq);
             if (ms >= 0) {

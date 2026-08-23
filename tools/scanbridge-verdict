@@ -77,9 +77,20 @@ def on_message(client, userdata, msg):
     # the operator has moved on and acting on it would be confusing.
     out.MessageExpiryInterval = 60
 
-    verdict = {"ok": accepted, "seq": scan.get("seq")}
-    if not accepted:
-        verdict["reason"] = f"code starts with {args.reject_prefix}"
+    # The verdict is an LED command, not a judgement. The firmware used to
+    # decide that acceptance meant a green pulse and rejection a latched red;
+    # that policy now lives here, where changing it costs a restart rather
+    # than a reflash. These particular colours simply reproduce what the
+    # firmware used to do on its own.
+    if accepted:
+        verdict = {"seq": scan.get("seq"), "color": "#00c800",
+                   "brightness": 40, "blink": 1, "sustain": 800}
+    else:
+        # sustain 0 latches: a missed rejection is the one event that cannot
+        # be afforded, so it stays until the next scan clears it.
+        verdict = {"seq": scan.get("seq"), "color": "#c80000",
+                   "brightness": 55, "blink": 3, "sustain": 0,
+                   "reason": f"code starts with {args.reject_prefix}"}
 
     # QoS 0, deliberately, and it is not a shortcut.
     #

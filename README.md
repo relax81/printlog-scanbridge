@@ -129,6 +129,31 @@ topics:
 {"seq":100,"id":"scanbridge-a1b2c3","code":"123123","uptime_ms":11840}
 ```
 
+### The verdict is an LED command
+
+The reply is a rendering instruction, not a judgement:
+
+```json
+{"seq":100,"color":"#00c800","brightness":40,"blink":1,"sustain":800}
+```
+
+| field | meaning | absent |
+|---|---|---|
+| `color` | `#RRGGBB` | amber |
+| `brightness` | 0–100 percent | 40 |
+| `blink` | on/off pulses before settling | 0 |
+| `sustain` | ms to hold after blinking; **0 = until the next scan** | 0 |
+
+**The firmware has no opinion about what any of it means.** Green for good and
+latched red for bad are conventions the backend picks, so changing them is a
+restart of a host tool rather than a reflash. That is the whole reason the
+protocol looks like this — see [docs/decisions.md](docs/decisions.md).
+
+Every field is clamped, and a verdict that would render as darkness is
+refused: a dark device is how a dead one looks, and those must not be
+confusable. An unreadable verdict shows amber and latches — it must resemble
+neither approval nor a clean rejection.
+
 MQTT 5, for request/response (the verdict is matched to its scan by the
 protocol, not by parsing a payload), will-delay, and message expiry. The
 reasoning is in [docs/decisions.md](docs/decisions.md).

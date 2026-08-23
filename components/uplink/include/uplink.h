@@ -17,20 +17,38 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
+
+/*
+ * What the backend wants the device to show.
+ *
+ * Deliberately a rendering instruction, not a judgement. The firmware used to
+ * receive `{"ok": bool}` and decide for itself that acceptance was a green
+ * pulse and rejection a latched red -- which put the policy in the one place
+ * that needs a reflash to change. Whoever judges the scan now says what it
+ * should look like, and the device just does it.
+ *
+ * Everything here is clamped by the parser: a backend must not be able to
+ * drive the LED into a state the firmware cannot leave.
+ */
+typedef struct {
+    uint8_t  r, g, b;      /* already scaled by brightness */
+    uint8_t  blink;        /* on/off pulses before settling; 0 = none */
+    uint32_t sustain_ms;   /* hold after blinking; 0 = until the next scan */
+} uplink_feedback_t;
 
 /*
  * Reported on the esp-mqtt event task. Do not block in them.
  *
- * on_verdict is the reason this device exists: the accept/reject answer for a
- * scan. `reason` is the backend's explanation for a rejection and may be NULL.
- * Neither pointer outlives the call.
+ * on_feedback is the reason this device exists: the answer for a scan, in the
+ * form the backend wants shown.
  *
  * on_up / on_down exist because readiness is end-to-end. A bridge with a
  * scanner attached and no broker cannot answer anything, and the operator
  * needs to know that before scanning rather than after.
  */
 typedef struct {
-    void (*on_verdict)(bool accepted, const char *reason, size_t reason_len);
+    void (*on_feedback)(const uplink_feedback_t *fb);
     void (*on_up)(void);
     void (*on_down)(void);
 } uplink_callbacks_t;

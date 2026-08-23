@@ -12,6 +12,7 @@
  * should wake the radio and be published, and prints one heartbeat covering
  * all three. Everything here is policy; the components are mechanism.
  */
+#include <inttypes.h>
 #include <stdbool.h>
 #include <string.h>
 
@@ -85,8 +86,11 @@ static void led_flash(uint8_t r, uint8_t g, uint8_t b)
 
 #define LED_READY()      led_base(0, 0, 10)    /* dim blue: can answer */
 #define LED_NOTREADY()   led_base(24, 10, 0)   /* amber: cannot answer */
-#define LED_REJECTED()   led_base(60, 0, 0)    /* red, latched */
-#define LED_ACCEPTED()   led_flash(0, 90, 0)   /* bright green pulse */
+
+/* No LED_ACCEPTED / LED_REJECTED. What a verdict looks like is the backend's
+ * decision now, arriving as colour, blink and sustain -- see feedback_show().
+ * Those macros were the last piece of judgement left in the firmware, and
+ * changing them meant a reflash. */
 #define LED_SCAN()       led_flash(0, 60, 0)   /* green: sent, answer coming */
 #define LED_HELD()       led_flash(70, 30, 0)  /* amber: no link, no answer */
 #define LED_LOST()       led_flash(80, 0, 0)   /* red: gone */
@@ -120,6 +124,85 @@ static void led_init(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* verdict feedback                                                    */
+/*
+ * Renders one uplink_feedback_t: blink N times, then hold, then revert.
+ *
+ * A periodic timer walks the phases rather than a task, because the whole
+ * sequence is a handful of state changes at human timescales and a task would
+ * be 3 kB of stack to sleep in. Every step runs on the esp_timer task and
+ * touches only s_fb_* plus the LED, which takes its own lock.
+ *
+ * A new verdict supersedes one in flight. Operators scan faster than they read
+ * lights, and finishing the previous item's answer over the top of this one's
+ * would be worse than dropping it.
+ */
+#define FB_BLINK_HALF_MS  140
+
+static esp_timer_handle_t s_fb_timer;
+static uint8_t  s_fb_r, s_fb_g, s_fb_b;
+static uint8_t  s_fb_phases_left;   /* blink half-cycles still to run */
+static uint32_t s_fb_sustain_ms;
+static bool     s_fb_on;
+/* True while a colour is being held indefinitely (sustain 0). Cleared by the
+ * next scan -- a red left over from the previous item would otherwise read as
+ * a verdict on this one. */
+static volatile bool s_latched;
+
+static void refresh_ready_led(void);
+
+static void fb_step(void *arg)
+{
+    (void)arg;
+
+    if (s_fb_phases_left > 0) {
+        s_fb_phases_left--;
+        s_fb_on = !s_fb_on;
+        led_base(s_fb_on ? s_fb_r : 0, s_fb_on ? s_fb_g : 0,
+                 s_fb_on ? s_fb_b : 0);
+        esp_timer_start_once(s_fb_timer, FB_BLINK_HALF_MS * 1000);
+        return;
+    }
+
+    if (s_fb_sustain_ms > 0) {
+        /* Blinking done; hold the colour for the requested time. */
+        uint32_t hold = s_fb_sustain_ms;
+        s_fb_sustain_ms = 0;
+        led_base(s_fb_r, s_fb_g, s_fb_b);
+        esp_timer_start_once(s_fb_timer, (uint64_t)hold * 1000);
+        return;
+    }
+
+    /* Done. Back to whatever the link state says. */
+    s_latched = false;
+    refresh_ready_led();
+}
+
+static void feedback_show(const uplink_feedback_t *fb)
+{
+    esp_timer_stop(s_fb_timer);
+
+    s_fb_r = fb->r;
+    s_fb_g = fb->g;
+    s_fb_b = fb->b;
+    s_fb_sustain_ms = fb->sustain_ms;
+    /* Two half-cycles per pulse: on, then off. */
+    s_fb_phases_left = fb->blink * 2;
+    s_fb_on = false;
+
+    if (fb->blink == 0 && fb->sustain_ms == 0) {
+        /* Solid, held until the next scan. */
+        s_latched = true;
+        led_base(s_fb_r, s_fb_g, s_fb_b);
+        return;
+    }
+    /* sustain 0 with blinking still latches -- the colour stays after the
+     * last pulse rather than the device going quiet mid-answer. */
+    s_latched = (fb->sustain_ms == 0);
+    fb_step(NULL);
+}
+
+/* ------------------------------------------------------------------ */
 /* policy                                                              */
 
 /*
@@ -138,14 +221,11 @@ static void led_init(void)
  */
 static volatile bool s_scanner_up;
 static volatile bool s_uplink_up;
-/* Cleared by the next scan: a rejection has to survive being glanced away
- * from, or the one event that must not be missed is the one that fades. */
-static volatile bool s_rejected;
 
 static void refresh_ready_led(void)
 {
-    if (s_rejected) {
-        return;   /* a latched rejection outranks readiness */
+    if (s_latched) {
+        return;   /* a held verdict outranks readiness */
     }
     if (s_scanner_up && s_uplink_up) {
         LED_READY();
@@ -156,11 +236,12 @@ static void refresh_ready_led(void)
 
 static void on_scan(const char *code, size_t len)
 {
-    /* A new scan clears the previous rejection: the operator has moved on to
-     * the next item, and a red left over from the last one would be read as a
+    /* A new scan clears the previous answer: the operator has moved on to the
+     * next item, and a colour left over from the last one would be read as a
      * verdict on this one. */
-    if (s_rejected) {
-        s_rejected = false;
+    if (s_latched) {
+        esp_timer_stop(s_fb_timer);
+        s_latched = false;
         refresh_ready_led();
     }
 
@@ -215,26 +296,20 @@ static const ble_scanner_callbacks_t s_scanner_cb = {
 /*
  * The verdict is the product. Everything else exists to carry it.
  *
- * Two tiers, deliberately: the scan already flashed green when it went out,
- * which is the immediate "captured" cue an operator needs so they do not
- * double-scan while waiting. This is the second tier -- the answer -- and it
- * arrives 40 ms to 400 ms later depending on the network.
+ * Two tiers, deliberately: the scan already flashed when it went out, which is
+ * the immediate "captured" cue an operator needs so they do not double-scan
+ * while waiting. This is the second tier -- the answer -- arriving 40 ms to
+ * 400 ms later depending on the network.
  *
- * Accept fades on its own; reject latches. A missed acceptance costs nothing.
- * A missed rejection puts a bad item through, which is the failure the whole
- * accept/reject loop exists to prevent.
+ * The firmware has no opinion about what any of it means. Green for good and
+ * latched red for bad are conventions the backend chooses and can change
+ * without a reflash.
  */
-static void on_verdict(bool accepted, const char *reason, size_t reason_len)
+static void on_feedback(const uplink_feedback_t *fb)
 {
-    if (accepted) {
-        ESP_LOGI(TAG, "ACCEPTED");
-        LED_ACCEPTED();
-    } else {
-        ESP_LOGE(TAG, "REJECTED: %.*s", reason ? (int)reason_len : 1,
-                 reason ? reason : "-");
-        s_rejected = true;
-        LED_REJECTED();
-    }
+    ESP_LOGI(TAG, "verdict: #%02x%02x%02x blink=%u sustain=%" PRIu32 "ms",
+             fb->r, fb->g, fb->b, fb->blink, fb->sustain_ms);
+    feedback_show(fb);
 }
 
 static void on_uplink_up(void)
@@ -250,7 +325,7 @@ static void on_uplink_down(void)
 }
 
 static const uplink_callbacks_t s_uplink_cb = {
-    .on_verdict = on_verdict,
+    .on_feedback = on_feedback,
     .on_up = on_uplink_up,
     .on_down = on_uplink_down,
 };
@@ -292,6 +367,14 @@ void app_main(void)
     ESP_ERROR_CHECK(err);
 
     led_init();
+
+    /* Created here rather than in led_init(): its callback is the feedback
+     * state machine, which is defined further down and needs the LED
+     * primitives above it. */
+    const esp_timer_create_args_t fargs = {
+        .callback = fb_step, .name = "led_feedback",
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&fargs, &s_fb_timer));
 
     /* Order matters only here: netlink creates the default event loop that
      * uplink registers on, and uplink waits for an IP before connecting. */
