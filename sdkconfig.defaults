@@ -47,6 +47,9 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # MQTT. Broker URI is site-specific; set it in sdkconfig.defaults.local.
 CONFIG_SCANBRIDGE_MQTT_URI=""
 CONFIG_SCANBRIDGE_MQTT_QUEUE_DEPTH=32
+CONFIG_SCANBRIDGE_MQTT_WILL_DELAY_S=10
+CONFIG_SCANBRIDGE_MQTT_SESSION_EXPIRY_S=300
+CONFIG_SCANBRIDGE_MQTT_SCAN_EXPIRY_S=3600
 
 # Espressif's coexistence guidance is to keep the WiFi stack off the CPU
 # running the Bluetooth controller and host, and all three otherwise default
@@ -64,3 +67,6 @@ CONFIG_SCANBRIDGE_MQTT_QUEUE_DEPTH=32
 # Left on core 0 deliberately, so the bench keeps behaving like the
 # single-core C5 rather than flattering it.
 CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0=y
+
+# MQTT 5: needed for will delay, session expiry, and request/response.
+CONFIG_MQTT_PROTOCOL_5=y

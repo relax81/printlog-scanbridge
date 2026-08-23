@@ -1,0 +1,138 @@
+#!/usr/bin/env -S uv run --quiet --with paho-mqtt --script
+"""
+scanbridge-verdict -- a stand-in backend that answers scans.
+
+Subscribes to every device's scan topic and replies using the MQTT 5 request/
+response properties the firmware sets: the reply goes to the Response Topic the
+device nominated, carrying back the same Correlation Data, so the device matches
+verdict to scan without either side parsing the other's payload.
+
+It exists to measure the round trip and to exercise the accept/reject path. The
+default rule is deliberately trivial -- codes starting with a configurable
+prefix are rejected -- because the point is the timing, not the business logic.
+
+  ./tools/scanbridge-verdict                     # accept everything
+  ./tools/scanbridge-verdict --reject-prefix BAD # reject codes starting BAD
+  ./tools/scanbridge-verdict --delay-ms 250      # simulate a slow backend
+"""
+import argparse
+import json
+import socket
+import sys
+import time
+from datetime import datetime
+
+import paho.mqtt.client as mqtt
+
+sys.stdout.reconfigure(line_buffering=True)
+
+
+def on_connect(client, userdata, flags, rc, properties=None):
+    if rc != 0:
+        print(f"broker refused the connection (rc={rc})", file=sys.stderr)
+        return
+
+    # Answering a scan means two small writes back to back: the PUBACK for the
+    # scan, then the verdict itself. With Nagle enabled the second is held
+    # until the first is acknowledged, and Linux's delayed-ACK timer has a 40 ms
+    # floor -- so every reply picked up a flat 40 ms that looked like network
+    # latency and was pure protocol interaction.
+    sock = client.socket()
+    if sock is not None:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
+    client.subscribe("scanbridge/+/scan", 1)
+    print(f"answering scans on {userdata['host']}:{userdata['port']}")
+
+
+def on_message(client, userdata, msg):
+    args = userdata["args"]
+    props = msg.properties
+
+    # Without a Response Topic there is nowhere to reply, and guessing one
+    # from the scan topic would paper over a device that is not actually
+    # asking for a verdict.
+    reply_to = getattr(props, "ResponseTopic", None)
+    if not reply_to:
+        print("  scan with no Response Topic -- not answering")
+        return
+
+    try:
+        scan = json.loads(msg.payload)
+    except json.JSONDecodeError:
+        print(f"  unparseable scan on {msg.topic}", file=sys.stderr)
+        return
+
+    code = scan.get("code", "")
+    accepted = not (args.reject_prefix and code.startswith(args.reject_prefix))
+
+    if args.delay_ms:
+        time.sleep(args.delay_ms / 1000)
+
+    out = mqtt.Properties(mqtt.PacketTypes.PUBLISH)
+    corr = getattr(props, "CorrelationData", None)
+    if corr is not None:
+        out.CorrelationData = corr
+    # A verdict nobody collected within a minute is worse than no verdict:
+    # the operator has moved on and acting on it would be confusing.
+    out.MessageExpiryInterval = 60
+
+    verdict = {"ok": accepted, "seq": scan.get("seq")}
+    if not accepted:
+        verdict["reason"] = f"code starts with {args.reject_prefix}"
+
+    # QoS 0, deliberately, and it is not a shortcut.
+    #
+    # A verdict is only useful while the operator is still standing there. QoS 1
+    # buys redelivery, but a redelivered verdict is a *stale* verdict -- which
+    # is why MessageExpiryInterval is set above. Losing one is recoverable: the
+    # operator rescans. Acting on a late one is not.
+    #
+    # It is also, measured on this bench, 40 ms faster: publishing at QoS 1 from
+    # inside a paho on_message callback costs a flat ~41 ms versus ~1 ms at
+    # QoS 0, regardless of TCP_NODELAY, subscription QoS, or loop model. The
+    # scan itself stays at QoS 1 in the firmware, where losing one is the thing
+    # that must not happen.
+    client.publish(reply_to, json.dumps(verdict), qos=0, properties=out)
+
+    stamp = datetime.now().strftime("%H:%M:%S")
+    mark = "accept" if accepted else "REJECT"
+    print(f"{stamp}  {mark}  seq {scan.get('seq')}  {code!r}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("-H", "--host", default="localhost")
+    ap.add_argument("-p", "--port", type=int, default=1883)
+    ap.add_argument("--reject-prefix",
+                    help="reject codes starting with this string")
+    ap.add_argument("--delay-ms", type=int, default=0,
+                    help="pause before replying, to simulate a slow backend")
+    args = ap.parse_args()
+
+    userdata = {"args": args, "host": args.host, "port": args.port}
+    # MQTT 5 is required, not preferred: Response Topic and Correlation Data
+    # do not exist in 3.1.1, and silently falling back would mean replying to
+    # a topic we invented.
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
+                         protocol=mqtt.MQTTv5, userdata=userdata)
+    client.on_connect = on_connect
+    client.on_message = on_message
+
+    try:
+        client.connect(args.host, args.port, keepalive=30)
+    except OSError as e:
+        print(f"cannot reach {args.host}:{args.port}: {e}", file=sys.stderr)
+        return 1
+
+    try:
+        client.loop_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -143,6 +143,10 @@ static void boost_expired(void *arg)
 
 void wifi_boost(void)
 {
+#if CONFIG_SCANBRIDGE_WIFI_PS_NONE
+    /* Nothing to lift -- the radio never sleeps in this mode. */
+    return;
+#else
     if (!s_enabled) {
         return;
     }
@@ -155,6 +159,7 @@ void wifi_boost(void)
     esp_timer_stop(s_boost_timer);
     esp_timer_start_once(s_boost_timer,
                          (uint64_t)CONFIG_SCANBRIDGE_WIFI_BOOST_MS * 1000);
+#endif
 }
 
 /* ------------------------------------------------------------------ */
@@ -546,10 +551,15 @@ void wifi_start(void)
 
     ESP_ERROR_CHECK(esp_wifi_start());
 
+#if CONFIG_SCANBRIDGE_WIFI_PS_NONE
+    ESP_LOGW(TAG, "power save off: lowest latency, highest current");
+    set_ps(WIFI_PS_NONE);
+#else
     /* Modem sleep at rest is the whole battery story: the radio is otherwise
      * receiving continuously. wifi_boost() lifts it for the seconds around a
      * scan, which is when latency is actually being watched. */
     set_ps(WIFI_PS_MIN_MODEM);
+#endif
 
     s_enabled = true;
 

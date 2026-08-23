@@ -14,7 +14,11 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+/* Order matters and is not obvious: these two headers include each other, so
+ * whichever is named first has its guard set and the second one's types are
+ * still undefined when the first one uses them. mqtt_client.h has to lead. */
 #include "mqtt_client.h"
+#include "mqtt5_client.h"
 #include "nvs.h"
 
 #include "wifi.h"
@@ -47,6 +51,7 @@ static char                  s_id[ID_MAX];
 static char                  s_topic_scan[TOPIC_MAX];
 static char                  s_topic_status[TOPIC_MAX];
 static char                  s_topic_config[TOPIC_MAX];
+static char                  s_topic_verdict[TOPIC_MAX];
 
 static esp_mqtt_client_handle_t s_client;
 static QueueHandle_t         s_queue;
@@ -55,6 +60,18 @@ static volatile bool         s_enabled;
 static bool                  s_started;
 static uint32_t              s_sent;
 static uint32_t              s_dropped;
+
+/* Scans awaiting a verdict, so the round trip can be timed rather than
+ * guessed at. Small and circular: if the backend never answers, the entry is
+ * simply overwritten by a later scan. Nothing depends on it beyond the log. */
+#define PENDING_MAX  16
+static struct {
+    uint32_t seq;
+    int64_t  sent_us;
+} s_pending[PENDING_MAX];
+static uint8_t               s_pending_next;
+static uint32_t              s_verdicts;
+static uint32_t              s_verdict_ms_total;
 
 static uint32_t              s_seq;        /* next to hand out */
 static uint32_t              s_seq_limit;  /* first not yet reserved */
@@ -71,6 +88,7 @@ static void make_identity(void)
     snprintf(s_topic_scan,   sizeof(s_topic_scan),   "scanbridge/%s/scan",   s_id);
     snprintf(s_topic_status, sizeof(s_topic_status), "scanbridge/%s/status", s_id);
     snprintf(s_topic_config, sizeof(s_topic_config), "scanbridge/%s/config", s_id);
+    snprintf(s_topic_verdict, sizeof(s_topic_verdict), "scanbridge/%s/verdict", s_id);
 }
 
 static void reserve_seq_block(void)
@@ -155,6 +173,28 @@ static bool json_escape(const char *in, size_t len, char *out, size_t cap)
     return true;
 }
 
+static void pending_add(uint32_t seq)
+{
+    s_pending[s_pending_next].seq = seq;
+    s_pending[s_pending_next].sent_us = esp_timer_get_time();
+    s_pending_next = (s_pending_next + 1) % PENDING_MAX;
+}
+
+/* Returns the round trip in ms, or -1 if the sequence number is not one we
+ * are still holding -- a late verdict, or a duplicate. */
+static int32_t pending_take(uint32_t seq)
+{
+    for (int i = 0; i < PENDING_MAX; i++) {
+        if (s_pending[i].sent_us != 0 && s_pending[i].seq == seq) {
+            int32_t ms = (int32_t)((esp_timer_get_time() - s_pending[i].sent_us)
+                                   / 1000);
+            s_pending[i].sent_us = 0;
+            return ms;
+        }
+    }
+    return -1;
+}
+
 /* ------------------------------------------------------------------ */
 /* publisher                                                           */
 
@@ -207,6 +247,24 @@ static void publisher_task(void *arg)
                          "\"code\":\"%s\",\"uptime_ms\":%lld}",
                          item->seq, s_id, escaped, item->uptime_ms);
 
+        /* MQTT 5 request/response. The backend learns where to reply and how
+         * to label the reply, so a verdict is matched to its scan by the
+         * protocol rather than by parsing it back out of the payload.
+         * Correlation data is the sequence number, big-endian.
+         *
+         * Message expiry matters more than it looks: a scan that has sat in
+         * the broker for an hour should be dropped, not delivered late and
+         * acted on as though it were current. */
+        uint32_t be_seq = __builtin_bswap32(item->seq);
+        esp_mqtt5_publish_property_config_t props = {
+            .payload_format_indicator = 1,   /* UTF-8, and it really is */
+            .message_expiry_interval = CONFIG_SCANBRIDGE_MQTT_SCAN_EXPIRY_S,
+            .response_topic = s_topic_verdict,
+            .correlation_data = (const char *)&be_seq,
+            .correlation_data_len = sizeof(be_seq),
+        };
+        esp_mqtt5_client_set_publish_property(s_client, &props);
+
         /* QoS 1: at-least-once. Duplicates are handled by the sequence number
          * at the far end; a lost scan is not recoverable at all. */
         int mid = esp_mqtt_client_publish(s_client, s_topic_scan, payload, n,
@@ -224,6 +282,7 @@ static void publisher_task(void *arg)
         }
 
         s_sent++;
+        pending_add(item->seq);
         ESP_LOGI(TAG, "published seq %" PRIu32 " (%d bytes)", item->seq, n);
         free(item);
     }
@@ -246,6 +305,7 @@ static void on_mqtt_event(void *arg, esp_event_base_t base,
         /* Retained config arrives immediately on subscribe, so there is no
          * request/response dance at startup. */
         esp_mqtt_client_subscribe(s_client, s_topic_config, 1);
+        esp_mqtt_client_subscribe(s_client, s_topic_verdict, 1);
         break;
 
     case MQTT_EVENT_DISCONNECTED:
@@ -254,7 +314,23 @@ static void on_mqtt_event(void *arg, esp_event_base_t base,
         break;
 
     case MQTT_EVENT_DATA:
-        ESP_LOGI(TAG, "config: %.*s", e->data_len, e->data);
+        if (e->topic_len == (int)strlen(s_topic_verdict) &&
+            strncmp(e->topic, s_topic_verdict, e->topic_len) == 0) {
+            uint32_t seq = 0;
+            if (e->property && e->property->correlation_data_len == 4) {
+                memcpy(&seq, e->property->correlation_data, 4);
+                seq = __builtin_bswap32(seq);
+            }
+            int32_t ms = pending_take(seq);
+            if (ms >= 0) {
+                s_verdicts++;
+                s_verdict_ms_total += (uint32_t)ms;
+            }
+            ESP_LOGI(TAG, "verdict for seq %" PRIu32 " after %" PRId32
+                          " ms: %.*s", seq, ms, e->data_len, e->data);
+        } else {
+            ESP_LOGI(TAG, "config: %.*s", e->data_len, e->data);
+        }
         break;
 
     case MQTT_EVENT_ERROR:
@@ -314,6 +390,7 @@ void mqtt_start(void)
 
     esp_mqtt_client_config_t cfg = {
         .broker.address.uri = CONFIG_SCANBRIDGE_MQTT_URI,
+        .session.protocol_ver = MQTT_PROTOCOL_V_5,
         .credentials.client_id = s_id,
         .session.keepalive = 30,
         .session.last_will = {
@@ -330,6 +407,25 @@ void mqtt_start(void)
         ESP_LOGE(TAG, "client init failed");
         return;
     }
+
+    /* The two properties that change behaviour rather than just bytes:
+     *
+     * will_delay_interval stops presence flapping. Without it the broker
+     * publishes the offline notice the instant the TCP connection drops, so
+     * an AP roam that recovers in under a second still shows offline-then-
+     * online -- and a presence indicator that cries wolf gets ignored.
+     *
+     * session_expiry_interval keeps our subscriptions and any undelivered
+     * QoS 1 traffic alive across that same gap, so the verdict for a scan
+     * taken just before a roam is still waiting when we come back. */
+    esp_mqtt5_connection_property_config_t conn = {
+        .will_delay_interval = CONFIG_SCANBRIDGE_MQTT_WILL_DELAY_S,
+        .session_expiry_interval = CONFIG_SCANBRIDGE_MQTT_SESSION_EXPIRY_S,
+        .payload_format_indicator = true,
+        .message_expiry_interval = CONFIG_SCANBRIDGE_MQTT_SCAN_EXPIRY_S,
+        .request_resp_info = true,
+    };
+    esp_mqtt5_client_set_connect_property(s_client, &conn);
     ESP_ERROR_CHECK(esp_mqtt_client_register_event(
         s_client, ESP_EVENT_ANY_ID, on_mqtt_event, NULL));
 
@@ -389,9 +485,13 @@ void mqtt_status(char *out, size_t len)
         return;
     }
     UBaseType_t queued = uxQueueMessagesWaiting(s_queue);
-    snprintf(out, len, "mqtt=%s sent=%" PRIu32 " queued=%u%s",
-             s_up ? "up" : "down", s_sent, (unsigned)queued,
-             s_dropped ? " DROPPED" : "");
+    int n = snprintf(out, len, "mqtt=%s sent=%" PRIu32 " queued=%u%s",
+                     s_up ? "up" : "down", s_sent, (unsigned)queued,
+                     s_dropped ? " DROPPED" : "");
+    if (s_verdicts > 0 && n > 0 && (size_t)n < len) {
+        snprintf(out + n, len - n, " verdicts=%" PRIu32 " avg=%" PRIu32 "ms",
+                 s_verdicts, s_verdict_ms_total / s_verdicts);
+    }
 }
 
 const char *mqtt_device_id(void)
