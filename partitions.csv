@@ -1,0 +1,14 @@
+# 4 MB bench board. The default single-app table gives the app 1 MB, and the
+# BLE stack plus WiFi already needs ~1 MB, so it overflows the moment MQTT
+# lands. NVS keeps the stock offset and size deliberately: moving it would
+# wipe the scanner bond on every repartition.
+#
+# No OTA slots here. Dual OTA plus a flash-backed queue does not fit on 4 MB
+# alongside both radios -- that is the brief's flash-budget risk, and it is
+# why the production target needs the C5's 8 MB.
+#
+# Name,     Type, SubType,  Offset,   Size
+nvs,        data, nvs,      0x9000,   0x6000
+phy_init,   data, phy,      0xf000,   0x1000
+factory,    app,  factory,  0x10000,  0x2F0000
+storage,    data, spiffs,   0x300000, 0x100000

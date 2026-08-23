@@ -1,8 +1,9 @@
 # scanbridge
 
-BLE central firmware for an ESP32 that connects to a **ScanAvenger SA1100**
-barcode scanner and prints scans to the serial console. Phase 1 of the
-scan-bridge project: prove the link before building anything on it.
+Firmware for an ESP32 that connects to a **ScanAvenger SA1100** barcode scanner
+over BLE, prints scans to the serial console, and holds a WiFi station up
+alongside it. Phase 1 of the scan-bridge project plus the network substrate
+Phase 3 sits on: prove both radios before building anything on them.
 
 Bench target is an **ESP32-S3** (dual core, 4 MB flash). Production target is the
 XIAO ESP32-C5; the BLE central code is identical there.
@@ -18,6 +19,13 @@ Scans arrive and print:
 ```
 I (12340) scanbridge: SCAN #1 (6 bytes): 123123
 I (36060) scanbridge: SCAN #3 (12 bytes): GOOD JOB!!!!
+```
+
+WiFi joins the network in `sdkconfig.defaults.local` and reports alongside BLE
+on one heartbeat line:
+
+```
+I (20329) scanbridge: alive: encrypted=1 bonded=1 itvl=20.00ms scans=3 wifi=up rssi=-51 ch=11 drops=0 roams=0
 ```
 
 ### Requires ESP-IDF v6.0.2 or newer
@@ -97,6 +105,169 @@ Set `SCANBRIDGE_BOND` to 0 if the deployment would rather have one fewer failure
 than shallow encryption. With it off, `ble_store_config_init()` and the stale-bond
 recovery are both unnecessary.
 
+## WiFi
+
+Everything below was measured on this bench against a four-AP home network, not
+taken from documentation. The numbers are specific to that network; the failure
+modes are not.
+
+### Configuration
+
+Credentials live in `sdkconfig.defaults.local`, which `.gitignore` excludes and
+the top-level `CMakeLists.txt` picks up automatically when present. The
+committed `sdkconfig.defaults` sets them empty, and an empty SSID means the
+firmware runs BLE-only exactly as it did in Phase 1.
+
+```
+CONFIG_SCANBRIDGE_WIFI_SSID="bench-2g"
+CONFIG_SCANBRIDGE_WIFI_PASS="..."
+```
+
+**The bench S3 is a 2.4 GHz radio.** `bench-5g` is 5 GHz only (channels
+36/40/153/157), so it is not reachable from this board at all — the symptom is
+`WIFI_REASON_NO_AP_FOUND` forever, which reads like a range problem rather than
+a band one. The C5 is dual-band and can take that SSID; the S3 cannot.
+
+### Choosing an AP, and why the driver's own answer was not good enough
+
+The obvious configuration is `WIFI_ALL_CHANNEL_SCAN` plus
+`WIFI_CONNECT_AP_BY_SIGNAL`, which is what every example does. On this network
+it picked the strongest AP **about half the time** — measured over repeated
+boots, with BLE running and with BLE stopped, so it is not a coexistence
+artefact. The rest of the time it settled on an AP at −73 dBm with a −52 dBm one
+available, and then dropped it on a beacon timeout within the minute.
+
+That matters more than it sounds. The bad association is not a failed join that
+retries; it is a *successful* join to a link that then misbehaves, so it
+presents as intermittent packet loss rather than as a connection problem.
+
+So the firmware scans and picks the BSSID itself, logging every candidate:
+
+```
+scanbridge.wifi:   candidate a4:2b:8c:00:11:01 ch=11 rssi=-53
+scanbridge.wifi:   candidate a4:2b:8c:00:22:02 ch= 1 rssi=-73
+scanbridge.wifi:   candidate a4:2b:8c:00:33:03 ch= 6 rssi=-73
+scanbridge.wifi:   candidate a4:2b:8c:00:44:04 ch= 1 rssi=-77
+scanbridge.wifi: joining a4:2b:8c:00:11:01 ch=11 rssi=-53
+```
+
+Deterministic across every boot since, and — more useful — a bad association is
+now diagnosable after the fact instead of being a mystery.
+
+### The AP rejects the first attempt, every time
+
+Once pinned to a BSSID, the first `esp_wifi_connect()` fails with
+`WIFI_REASON_AUTH_FAIL` after about 10 ms, and the second succeeds. Every boot,
+with BLE running or stopped. That is band steering: a dual-band AP declining a
+client it would rather see on 5 GHz, which this radio cannot reach.
+
+Treating that as a failure cost a rescan and a backoff for something the AP was
+always going to allow on the next knock — 21 s to an IP instead of 9. The join
+now simply knocks again.
+
+The retry policy is **reason-aware**, because the two failure modes cost wildly
+different amounts:
+
+| Failure | Cost per attempt | Policy |
+|---|---|---|
+| AP rejected us (`AUTH_FAIL` and friends) | ~10 ms | re-knock, up to 4 times |
+| AP did not answer (`NO_AP_FOUND`) | ~4.8 s (driver probe timeout) | give up immediately, rescan |
+
+Without that split, a stale cached AP burned 20 s in re-knocks to learn what the
+first attempt had already established.
+
+### Remembering the AP
+
+A full scan is ~8.5 s of continuous receive before the station has even tried to
+associate — the single largest block of radio-on time in the join, and on a LiPo
+the one worth removing. A bridge sits in one place, so the last AP is almost
+always still right. It is cached in NVS and tried first, with the scan as
+fallback.
+
+| Path | Time to IP |
+|---|---|
+| Driver's own AP selection | 5–21 s, wrong AP ~50% of the time |
+| Explicit scan and select | 10.2 s, always the strongest |
+| Remembered AP (the common case) | **1.7 s**, no scan at all |
+
+Recovery from a stale cache was tested by corrupting the stored BSSID: one
+failed attempt (~5 s), then a rescan, then a correct join at ~17 s.
+
+### Roaming
+
+`esp_wifi_set_rssi_threshold()` raises `WIFI_EVENT_STA_BSS_RSSI_LOW` when the
+current AP drops below `CONFIG_SCANBRIDGE_WIFI_ROAM_RSSI` (−70 dBm by default, chosen
+above the ~−75 dBm where beacon timeouts actually began here). The station then
+scans and moves only for something at least 8 dB better, at most once every
+30 s. RSSI wanders by several dB on its own, so a smaller margin would have it
+ping-ponging between two APs and dropping the link on every hop — worse than
+staying on the weaker one.
+
+This is a disconnect and a fresh association, not a fast transition: it costs a
+DHCP round trip and a second or two of downtime, which is why the margin is
+generous.
+
+**The proper answer exists and is not ready.** ESP-IDF ships a roaming app
+(`CONFIG_ESP_WIFI_ENABLE_ROAMING_APP`) combining 802.11k/v with legacy roaming,
+but in v6.0.2 it is gated behind `IDF_EXPERIMENTAL_FEATURES` and carries
+Espressif's own warning that enabling it "can lead to unpredictable scanning,
+connection and roaming attempts". Worth re-checking before Phase 3 ships; not
+worth shipping to a warehouse floor today.
+
+### Power
+
+At rest the station uses `WIFI_PS_MIN_MODEM`, parking the radio between DTIM
+beacons. `wifi_boost()` lifts it to `WIFI_PS_NONE` for
+`CONFIG_SCANBRIDGE_WIFI_BOOST_MS` (4 s), and is called the instant a barcode arrives —
+before the scan is even logged — so the radio is already awake when the verdict
+comes back rather than waking up to receive it.
+
+Measured RTT from a wired host on the same subnet:
+
+| Power save | BLE | avg | max | loss |
+|---|---|---|---|---|
+| `MIN_MODEM` | disconnected | 561 ms | 2231 ms | 32.5% |
+| `MIN_MODEM` | connected | 63 ms | 112 ms | 0% |
+| `NONE` | connected | 26 ms | 74 ms | 0% |
+| `NONE` | disconnected | 3.1 ms | 13.4 ms | 0% |
+
+The first row is the one that looks alarming and matters least: with BLE down
+there is nothing to send. The useful comparison is the middle two — **an active
+BLE link already keeps the radio awake enough that modem sleep costs about 37 ms
+of extra latency, not half a second**, because coexistence is servicing the BLE
+connection every 20 ms regardless. Both sit well inside the brief's 200–500 ms
+verdict budget.
+
+That also means `wifi_boost()` is a smaller win than it looks on paper. It is
+kept because it costs almost nothing and the margin is free, not because the
+firmware would miss its latency budget without it.
+
+**Not yet measured: actual current draw.** Everything above is latency, which is
+a proxy at best. Sizing a battery needs a meter on the supply rail — and the
+bench board is USB-powered, so this has to wait for the C5 on its LiPo. The two
+open questions for that session are whether `esp_pm` DFS is worth enabling
+(`CONFIG_PM_ENABLE` plus `CONFIG_ESP_COEX_POWER_MANAGEMENT`) and whether
+automatic light sleep is survivable with both radios up.
+
+**BLE power is not ours to tune.** The scanner requests a 20 ms connection
+interval with zero slave latency and holds it; asking for 30–50 ms is refused.
+So BLE's share of the radio is fixed by the peripheral, which also caps how much
+coexistence can be improved from this end.
+
+### Coexistence
+
+Both radios share one front end and time-slice it 50/50 while connected. The
+measured cost, with power save off in both cases so only BLE varies: WiFi RTT
+goes from 3.1 ms average / 13.4 ms max to **26.1 ms average / 74.0 ms max, with
+zero packet loss** — roughly three BLE connection intervals of worst case, which
+is what time-division at 20 ms predicts. No BLE scans were lost during sustained
+WiFi load.
+
+Espressif's guidance is to run the WiFi stack and the Bluetooth controller and
+host on **different CPUs**. The S3 is dual-core and can. **The C5 is single-core
+and cannot**, so this is one more place the production target is weaker than the
+bench, alongside the antenna being external-only.
+
 ## Phase 0 answers
 
 Closing out the blocking questions from `scan-bridge-brief.md`.
@@ -115,10 +286,12 @@ ordinary barcodes arrive whole — the 20-byte fragmentation the brief worried
 about does not exist. Reassembly is still implemented for longer payloads and
 for the case where the suffix is configured off.
 
-**3. Encryption / bonding — partly answered.** The scanner pairs **LE Legacy,
-Just Works** and rejects Secure Connections outright; confirmed from its own SMP
-Pairing Response in an HCI capture. Whether it *requires* bonding before sending
-data is still untested — see the caveat above.
+**3. Encryption / bonding — answered.** The scanner pairs **LE Legacy, Just
+Works** and rejects Secure Connections outright; confirmed from its own SMP
+Pairing Response in an HCI capture. It does **not** require bonding: with
+`SCANBRIDGE_BOND 0` and a wiped NVS, an unbonded plaintext link subscribes and
+receives scans normally. Bonding is kept as a deliberate trade-off, not a
+requirement — see above.
 
 **4. Which side reconnects — answered.** The scanner advertises on its own after
 an idle disconnect or a power cycle, so the ESP32 is the central and
@@ -151,8 +324,13 @@ the manual is decoded and renderable on demand; see the sa1100 project.
   leaves the hardware-unique key unavailable through rev v1.0 with no
   workaround, which blocks key-manager-derived flash encryption — directly
   relevant to persisting a device credential in NVS. Fixed in v1.2.
-- **`esp_coex_preference_set()` is deprecated**; use `esp_coex_status_bit_set()`
-  / `esp_coex_status_bit_clear()`.
+- **`esp_coex_preference_set()` is deprecated, and its replacement does not
+  cover this case.** The public status bits in `esp_coexist.h` are BLE-mesh
+  (`ESP_COEX_BLE_ST_MESH_*`) and A2DP only — there is no bit meaning "I have a
+  BLE connection whose latency matters". So there is no supported way to bias
+  the scheduler toward BLE for a plain central + STA app. The levers that do
+  exist are WiFi power save, the BLE connection interval (which the scanner
+  dictates, not us), and measurement.
 - **Do not accept the scanner's preferred connection parameters.** `0x2A04`
   advertises 7.5 ms interval with slave latency 100 against a 3 s supervision
   timeout — thin margin under coexistence. In practice the peripheral then
@@ -189,7 +367,7 @@ re-pairs on reconnect, which recovers in one cycle.
 | Advertised service | `0xFEEA` (16-bit, **not** a 128-bit custom UUID) |
 | Notify characteristic | `0x2AA1`, value handle 42, CCCD 43 |
 | Write characteristic | `0x2AA2`, value handle 47 (accepts writes, does nothing) |
-| Pairing | LE **Legacy**, Just Works, bonding required |
+| Pairing | LE **Legacy**, Just Works; bonding optional, see `SCANBRIDGE_BOND` |
 | ATT MTU | 185 |
 | Connection params | peripheral forces 20 ms interval, latency 0, 3 s timeout |
 | LE Data Length Extension | unsupported (`BLE_ERR_UNSUPP_REM_FEATURE`) |
@@ -222,6 +400,24 @@ Onboard WS2812 on GPIO 48, **RGB**-ordered on this board (not the usual GRB).
 Idle is dim blue rather than off on purpose: dark has to mean broken, or a dead
 board and a working idle one look identical.
 
+## Partitions
+
+`partitions.csv` replaces the stock single-app table. The default gives the app
+1 MB, and BLE plus WiFi already needs ~1 MB — it overflowed the moment WiFi
+landed, at 96% full with nothing else added.
+
+Two things bite here and neither announces itself:
+
+- The default flash size is **2 MB**. On a 4 MB board that silently truncates
+  the table, and `gen_esp32part.py` reports it as a bare `code=2` with no
+  message. `CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y` is required.
+- `nvs` keeps the stock offset and size on purpose. Moving it wipes the scanner
+  bond on every repartition.
+
+There are no OTA slots. Dual OTA plus a flash-backed queue does not fit on 4 MB
+alongside both radios — that is the brief's flash-budget risk, arriving early,
+and it is the concrete reason the production target needs the C5's 8 MB.
+
 ## Build and run
 
 ```sh
@@ -229,6 +425,19 @@ board and a working idle one look identical.
 idf.py build
 idf.py -p /dev/ttyACM0 flash
 ```
+
+Two compile-time flags in `main/main.c` isolate the radios, which is how most of
+the findings above were established:
+
+| Flag | Effect |
+|---|---|
+| `SCANBRIDGE_BLE 0` | WiFi only; the BLE stack is never started |
+| `SCANBRIDGE_BOND 0` | plaintext BLE link, no pairing |
+
+Both radios share one front end, so when either misbehaves the first question is
+always whether it still misbehaves alone. Being able to answer that without
+editing the boot path is worth the two lines it costs — it is what ruled
+coexistence out of the AP-selection bug in about four minutes.
 
 Serial notes for the S3's native USB (`/dev/ttyACM0`):
 

@@ -2,9 +2,9 @@
  * scanbridge PoC
  *
  * Connect to a ScanAvenger SA1100 in BLE mode and print every scanned barcode
- * to the serial console. Nothing else -- no WiFi, no MQTT, no queue. This is
- * the "minimum viable link" step: if this runs for a day without losing scans,
- * the rest of the architecture is worth building.
+ * to the serial console, with a WiFi station up alongside it. No MQTT and no
+ * queue yet -- the network is here so that coexistence gets measured on the
+ * same link the scans arrive on, rather than discovered later.
  *
  * The scanner's GATT layout is undocumented by the vendor; it was recovered by
  * enumeration. See ~/Projects/Scratch/sa1100/README.md.
@@ -25,6 +25,8 @@
 #include "led_strip.h"
 #include "nvs_flash.h"
 
+#include "wifi.h"
+
 #include "host/ble_gap.h"
 #include "host/ble_hs.h"
 #include "host/util/util.h"
@@ -43,6 +45,12 @@ static const char *TAG = "scanbridge";
 /* Set to 0 to skip pairing entirely and talk over a plaintext link. Used to
  * test whether the scanner actually requires bonding before it sends data. */
 #define SCANBRIDGE_BOND  1
+
+/* Set to 0 to leave BLE off and run the WiFi station alone. Both radios share
+ * one front end, so when either misbehaves the first question is always
+ * whether it still misbehaves by itself. Being able to answer that without
+ * editing the boot path is worth the two lines it costs. */
+#define SCANBRIDGE_BLE   1
 
 #define SCANNER_NAME    "ScanAvengerBLE"
 #define UUID_SVC_DATA   0xFEEA
@@ -170,6 +178,10 @@ static void emit_scan(void)
         return;
     }
     LED_SCAN();
+    /* Before logging, not after: the point is to have the radio awake by the
+     * time there is a verdict to receive, and every millisecond spent here is
+     * a millisecond of the window already gone. */
+    wifi_boost();
     ESP_LOGI(TAG, "SCAN #%" PRIu32 " (%u bytes): %s",
              ++s_scan_count, (unsigned)n, s_buf);
 }
@@ -572,16 +584,20 @@ static void on_sync(void)
 static void heartbeat_cb(TimerHandle_t t)
 {
     (void)t;
+    char net[64];
+    wifi_status(net, sizeof(net));
+
     struct ble_gap_conn_desc d;
     if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE &&
         ble_gap_conn_find(s_conn_handle, &d) == 0) {
-        ESP_LOGI(TAG, "alive: encrypted=%d bonded=%d itvl=%.2fms scans=%" PRIu32,
+        ESP_LOGI(TAG,
+                 "alive: encrypted=%d bonded=%d itvl=%.2fms scans=%" PRIu32 " %s",
                  d.sec_state.encrypted, d.sec_state.bonded,
-                 d.conn_itvl * 1.25, s_scan_count);
+                 d.conn_itvl * 1.25, s_scan_count, net);
         /* No GATT calls from the timer task -- doing a read here crashed the
          * host. Any polling belongs on the NimBLE host task instead. */
     } else {
-        ESP_LOGI(TAG, "alive: no link, scanning");
+        ESP_LOGI(TAG, "alive: no link, scanning %s", net);
     }
 }
 
@@ -605,12 +621,18 @@ void app_main(void)
     ESP_ERROR_CHECK(err);
 
     led_init();
+    wifi_start();
 
     s_idle_timer = xTimerCreate("scanflush", pdMS_TO_TICKS(IDLE_FLUSH_MS),
                                 pdFALSE, NULL, idle_flush_cb);
     TimerHandle_t hb = xTimerCreate("heartbeat", pdMS_TO_TICKS(20000),
                                     pdTRUE, NULL, heartbeat_cb);
     xTimerStart(hb, 0);
+
+#if !SCANBRIDGE_BLE
+    ESP_LOGW(TAG, "SCANBRIDGE_BLE=0: WiFi only, BLE stack not started");
+    return;
+#endif
 
     ESP_LOGI(TAG, "build: NIMBLE_BLE_SM=%d SM_LEGACY=%d SM_SC=%d",
              NIMBLE_BLE_SM, MYNEWT_VAL(BLE_SM_LEGACY), MYNEWT_VAL(BLE_SM_SC));

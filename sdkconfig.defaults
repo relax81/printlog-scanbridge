@@ -24,3 +24,22 @@ CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=256
 
 # Board is on the S3's native USB (USB-Serial/JTAG, /dev/ttyACM0).
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# WiFi station. Credentials are deliberately empty here so this file stays
+# safe to commit -- put the real ones in sdkconfig.defaults.local, which the
+# top-level CMakeLists picks up automatically and .gitignore excludes.
+# With no SSID set the firmware runs BLE-only, exactly as it did in Phase 1.
+CONFIG_SCANBRIDGE_WIFI_SSID=""
+CONFIG_SCANBRIDGE_WIFI_PASS=""
+
+# Wake the radio for 4 s after each scan; see main/Kconfig.projbuild.
+CONFIG_SCANBRIDGE_WIFI_BOOST_MS=4000
+CONFIG_SCANBRIDGE_WIFI_ROAM_RSSI=-70
+
+# The default flash size is 2 MB, which silently truncates the partition table
+# on a 4 MB board -- the failure is a bare "code=2" from gen_esp32part.py.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+
+# Custom partition table: the stock 1 MB app partition does not fit BLE + WiFi.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
