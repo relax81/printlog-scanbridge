@@ -22,7 +22,7 @@
 static const char *TAG = "scanbridge.mqtt";
 
 #define TOPIC_MAX   96
-#define ID_MAX      16
+#define ID_MAX      24
 
 /*
  * Sequence numbers must never repeat, including across a power cut, or the

@@ -1,0 +1,11 @@
+# Copy to sdkconfig.defaults.local and fill in. That file is gitignored, and
+# the top-level CMakeLists.txt picks it up automatically when present.
+#
+# Nothing here belongs in a commit. Credentials aside, an SSID and a broker
+# hostname together are enough to identify a site.
+
+CONFIG_SCANBRIDGE_WIFI_SSID=""
+CONFIG_SCANBRIDGE_WIFI_PASS=""
+
+# Empty disables MQTT and leaves scans on the serial console.
+CONFIG_SCANBRIDGE_MQTT_URI="mqtt://broker.lan:1883"

@@ -9,8 +9,10 @@ Bench target is an **ESP32-S3** (dual core, 4 MB flash). Production target is th
 XIAO ESP32-C5; the BLE central code is identical there.
 
 The scanner's GATT layout is undocumented by the vendor and was recovered by
-enumeration — see `~/Projects/Scratch/sa1100/README.md` for that work and for a
-scannable console of every configuration barcode in the manual.
+enumeration. Everything needed to reproduce that is in **Device facts** below;
+the barcodes that switch the scanner into BLE mode are in section 7 of the
+vendor's v5.0 manual, and the four you need are listed under **Getting the
+scanner into BLE mode**.
 
 ## Status: working
 
@@ -332,8 +334,9 @@ time-domain arbitration, so it is a demand-side win, not a scheduling one. If
 the floor is 2.4-only, the C5's advantage over an S3 for this use case is close
 to zero.
 
-**7. HID escape hatch — closed.** `%%SpecCodeAA`. Every configuration barcode in
-the manual is decoded and renderable on demand; see the sa1100 project.
+**7. HID escape hatch — closed.** `%%SpecCodeAA` puts the scanner back into HID
+mode from anywhere, so there is a way out if BLE mode leaves it speaking
+something the bench does not. Locate it *before* scanning `%%SpecCodeAC`.
 
 ### Additions to the brief's risk list
 
@@ -381,6 +384,21 @@ encryption change: status 573   (0x023D = HCI "Connection Terminated Due to MIC 
 Retrying with that key loops forever. `BLE_GAP_EVENT_ENC_CHANGE` with a non-zero
 status now deletes the stored bond via `ble_store_util_delete_peer()` and
 re-pairs on reconnect, which recovers in one cycle.
+
+## Getting the scanner into BLE mode
+
+Four barcodes, in order, encoded as plain ASCII in Code 128 — so they can be
+rendered on screen rather than printed. `zint --barcode=20 -d '%%EnterSet'`
+produces a scannable one.
+
+| Payload | Meaning |
+|---|---|
+| `%%EnterSet` | enter setup mode |
+| `%%SpecCodeAC` | Bluetooth BLE mode |
+| `%%SpecCode99` | pair with receiver |
+| `%%ExitSet` | exit setup mode |
+
+`%%SpecCodeAA` is the way back to HID mode. Render it before you need it.
 
 ## Device facts
 
