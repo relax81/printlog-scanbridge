@@ -61,6 +61,68 @@ subscription, the notify-only CCCD value, or the random own-address are
 strictly required has **not** been retested on a working IDF. They match what
 BlueZ does, so they are kept, but do not treat them as proven necessary.
 
+## Phase 0 answers
+
+Closing out the blocking questions from `scan-bridge-brief.md`.
+
+**1. GATT service and characteristic UUIDs — answered.** Service `0xFEEA`,
+notify `0x2AA1` (value 42, CCCD 43), write `0x2AA2` (value 47). Not HOGP: no
+`0x1812` anywhere, so no HID descriptor parsing. Two corrections to the brief's
+expectations: it is a **16-bit** UUID, not a 128-bit custom one, so ESP32 client
+code needs `ESP_UUID_LEN_16` / a 16-bit filter; and the service UUID **is**
+advertised, so filtering on the advertisement works.
+
+**2. Payload framing — answered.** Raw ASCII, exactly as scanned, with a `CR`
+suffix. No length prefix, sequence number, checksum or symbology tag. The
+negotiated ATT MTU is **185**, so a notification carries up to 182 bytes and
+ordinary barcodes arrive whole — the 20-byte fragmentation the brief worried
+about does not exist. Reassembly is still implemented for longer payloads and
+for the case where the suffix is configured off.
+
+**3. Encryption / bonding — partly answered.** The scanner pairs **LE Legacy,
+Just Works** and rejects Secure Connections outright; confirmed from its own SMP
+Pairing Response in an HCI capture. Whether it *requires* bonding before sending
+data is still untested — see the caveat above.
+
+**4. Which side reconnects — answered.** The scanner advertises on its own after
+an idle disconnect or a power cycle, so the ESP32 is the central and
+scans-and-connects. Verified repeatedly, including unattended recovery.
+
+**5. Flash size — answered from the datasheet.** The XIAO ESP32-C5 has **8 MB**
+flash and 8 MB PSRAM, so the brief's "dual OTA plus queue is tight on 4 MB"
+risk does not apply. CPU is 240 MHz, not 160.
+
+**6. 5 GHz floor coverage — still open, and now load-bearing.** The C5 has a
+single RF front end; Wi-Fi, BLE and 802.15.4 time-share it regardless of band.
+With both connected the documented split is 50/50 over a coexistence period of
+>100 ms anchored to the AP beacon. 5 GHz removes in-band interference but not
+time-domain arbitration, so it is a demand-side win, not a scheduling one. If
+the floor is 2.4-only, the C5's advantage over an S3 for this use case is close
+to zero.
+
+**7. HID escape hatch — closed.** `%%SpecCodeAA`. Every configuration barcode in
+the manual is decoded and renderable on demand; see the sa1100 project.
+
+### Additions to the brief's risk list
+
+- **Pin ESP-IDF to a release.** v5.5.5 or v6.0.2 minimum. Beyond the NimBLE bug
+  above, the C5 fixes for PSRAM reset hang, AES/SHA-on-PSRAM corruption and
+  Wi-Fi/BLE sleep-coexistence watchdogs all land in v5.5.2+/v6.0+.
+- **ECDSA Secure Boot V2 is broken on the C5** (ROM-level, no software fix, needs
+  new silicon). Use **RSA** Secure Boot V2 instead. OTA signature verification at
+  the application layer is unaffected.
+- **Check the C5 silicon revision on arrival** (`esptool chip_id`). HUK-576
+  leaves the hardware-unique key unavailable through rev v1.0 with no
+  workaround, which blocks key-manager-derived flash encryption — directly
+  relevant to persisting a device credential in NVS. Fixed in v1.2.
+- **`esp_coex_preference_set()` is deprecated**; use `esp_coex_status_bit_set()`
+  / `esp_coex_status_bit_clear()`.
+- **Do not accept the scanner's preferred connection parameters.** `0x2A04`
+  advertises 7.5 ms interval with slave latency 100 against a 3 s supervision
+  timeout — thin margin under coexistence. In practice the peripheral then
+  requests 20 ms with latency 0, which is much healthier, but the central should
+  not rely on that.
+
 ## Two gotchas worth knowing
 
 **`ble_store_config_init()` is mandatory and undeclared.** ESP-IDF does not
