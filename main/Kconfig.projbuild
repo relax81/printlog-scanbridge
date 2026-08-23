@@ -49,4 +49,28 @@ config SCANBRIDGE_WIFI_MAX_BACKOFF_MS
     help
         Reconnect attempts back off exponentially from 1 s up to this ceiling.
 
+config SCANBRIDGE_MQTT_URI
+    string "MQTT broker URI"
+    default ""
+    help
+        e.g. mqtt://192.0.2.10:1883. Empty disables MQTT and leaves scans
+        on the serial console.
+
+        Note this is plaintext MQTT. Scan payloads cross the LAN in the clear
+        and anyone on it can publish to the same topics. Fine on a bench;
+        the provisioning flow in the brief is where per-device credentials
+        and TLS belong.
+
+config SCANBRIDGE_MQTT_QUEUE_DEPTH
+    int "Scans buffered while offline"
+    default 32
+    range 4 512
+    help
+        Scans held in RAM when the broker is unreachable.
+
+        This is NOT the durable queue the brief requires: it is lost on reset
+        and on a flat battery. It exists so a WiFi blip does not cost scans,
+        and so the wire format and sequence numbering are settled before the
+        flash-backed version is written.
+
 endmenu

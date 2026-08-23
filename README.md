@@ -400,6 +400,88 @@ Onboard WS2812 on GPIO 48, **RGB**-ordered on this board (not the usual GRB).
 Idle is dim blue rather than off on purpose: dark has to mean broken, or a dead
 board and a working idle one look identical.
 
+## MQTT
+
+Scans are published to the broker in `CONFIG_SCANBRIDGE_MQTT_URI`. The device names
+itself from its MAC — `scanbridge-a1b2c3` — and owns three topics under it:
+
+| Topic | Direction | QoS | Retained |
+|---|---|---|---|
+| `scanbridge/<id>/scan` | uplink | 1 | no |
+| `scanbridge/<id>/status` | uplink | 1 | **yes** |
+| `scanbridge/<id>/config` | downlink | 1 | yes (by the publisher) |
+
+```json
+{"seq":100,"id":"scanbridge-a1b2c3","code":"123123","uptime_ms":11840}
+```
+
+QoS 1 is at-least-once: a duplicate is recoverable at the far end via `seq`, a
+lost scan is not recoverable at all. `scanbridge-watch` flags redeliveries rather than
+hiding them.
+
+### Status is a presence topic, not a log line
+
+`scanbridge/<id>/status` is retained and doubles as the MQTT last will. A subscriber
+that connects an hour later still learns the device exists and what state it is
+in, and the *same topic* answers whether the device said goodbye or simply
+vanished — from the subscriber's side those are deliberately indistinguishable.
+Verified by resetting the board with no clean disconnect: the will landed 18 s
+later (the broker's keepalive), then the device reappeared.
+
+This is the brief's "instrument silence" principle applied to the network. A
+bridge that has stopped scanning and a bridge that has died look identical in a
+list of scans, and only one of them needs someone to walk over.
+
+### Sequence numbers survive reboots
+
+The backend dedupes on `seq`, so a repeat would be silent data loss. Committing
+one number to flash per scan would be slow and hard on the part, so a block of
+100 is reserved at a time: NVS holds the first number *not yet handed out*, and
+is written only when a block runs dry.
+
+A reboot therefore skips whatever was left in the current block — the counter
+visibly jumps 0 → 100 across a reset. **Gaps are fine; reuse is not.** One flash
+write per hundred scans.
+
+### The offline queue is not the real one yet
+
+Scans are queued in RAM (`CONFIG_SCANBRIDGE_MQTT_QUEUE_DEPTH`, 32 by default) and held
+until the broker is reachable. The publisher task waits rather than dropping, and
+a failed publish goes back to the *front* of the queue so ordering holds.
+
+This is **not** the durable queue the brief requires. It is lost on reset and on
+a flat battery. It exists so a WiFi blip does not cost scans, and so the wire
+format and the sequence numbering are settled before the flash-backed version
+gets written against them. The `storage` partition is already reserved for it.
+
+### Nothing is authenticated
+
+Plaintext MQTT, anonymous broker. Scan payloads cross the LAN in the clear and
+anyone on it can publish to the same topics — including forging scans. Fine on a
+bench; the brief's provisioning flow, where the device trades a one-time claim
+token for a device-scoped credential in NVS, is where per-device auth and TLS
+belong. Do not put this on a floor as it stands.
+
+## scanbridge-watch
+
+`tools/scanbridge-watch` subscribes to every device at once and prints scans as they
+land, with presence tracked alongside.
+
+```sh
+./tools/scanbridge-watch -H 192.0.2.10
+```
+
+```
+connected to 192.0.2.10:1883, waiting for scans
+00:07:21  online   scanbridge-a1b2c3 vaa33ab8
+00:07:39  OFFLINE  scanbridge-a1b2c3 vaa33ab8
+00:07:39  online   scanbridge-a1b2c3 vaa33ab8
+00:07:40  #100   scanbridge-a1b2c3  test
+```
+
+`--json` emits one object per line for piping. It needs only `paho-mqtt`, which
+the shebang fetches through `uv` — there is nothing to install.
+
 ## Partitions
 
 `partitions.csv` replaces the stock single-app table. The default gives the app

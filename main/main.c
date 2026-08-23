@@ -25,6 +25,7 @@
 #include "led_strip.h"
 #include "nvs_flash.h"
 
+#include "mqtt.h"
 #include "wifi.h"
 
 #include "host/ble_gap.h"
@@ -182,6 +183,7 @@ static void emit_scan(void)
      * time there is a verdict to receive, and every millisecond spent here is
      * a millisecond of the window already gone. */
     wifi_boost();
+    mqtt_publish_scan(s_buf, n);
     ESP_LOGI(TAG, "SCAN #%" PRIu32 " (%u bytes): %s",
              ++s_scan_count, (unsigned)n, s_buf);
 }
@@ -584,8 +586,9 @@ static void on_sync(void)
 static void heartbeat_cb(TimerHandle_t t)
 {
     (void)t;
-    char net[64];
+    char net[64], up[64];
     wifi_status(net, sizeof(net));
+    mqtt_status(up, sizeof(up));
 
     struct ble_gap_conn_desc d;
     if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE &&
@@ -594,10 +597,11 @@ static void heartbeat_cb(TimerHandle_t t)
                  "alive: encrypted=%d bonded=%d itvl=%.2fms scans=%" PRIu32 " %s",
                  d.sec_state.encrypted, d.sec_state.bonded,
                  d.conn_itvl * 1.25, s_scan_count, net);
+        ESP_LOGI(TAG, "       %s", up);
         /* No GATT calls from the timer task -- doing a read here crashed the
          * host. Any polling belongs on the NimBLE host task instead. */
     } else {
-        ESP_LOGI(TAG, "alive: no link, scanning %s", net);
+        ESP_LOGI(TAG, "alive: no link, scanning %s %s", net, up);
     }
 }
 
@@ -622,6 +626,7 @@ void app_main(void)
 
     led_init();
     wifi_start();
+    mqtt_start();
 
     s_idle_timer = xTimerCreate("scanflush", pdMS_TO_TICKS(IDLE_FLUSH_MS),
                                 pdFALSE, NULL, idle_flush_cb);

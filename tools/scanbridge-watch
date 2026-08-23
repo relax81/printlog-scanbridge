@@ -1,0 +1,155 @@
+#!/usr/bin/env -S uv run --quiet --with paho-mqtt --script
+"""
+scanbridge-watch -- live view of scans coming off scanbridge devices.
+
+Subscribes to scanbridge/+/scan and scanbridge/+/status and prints each scan as it lands,
+with device presence tracked alongside. Presence is the point: a bridge that
+has stopped scanning and a bridge that has died look identical in a list of
+scans, and only one of them needs someone to go and look at it.
+
+  ./tools/scanbridge-watch                        # broker on localhost
+  ./tools/scanbridge-watch -H 192.0.2.10       # elsewhere
+  ./tools/scanbridge-watch --json                 # one JSON object per line, for pipes
+"""
+import argparse
+import json
+import sys
+import time
+from datetime import datetime
+
+import paho.mqtt.client as mqtt
+
+# Colour only when a human is watching; piping this into anything else should
+# yield clean text, not escape sequences.
+TTY = sys.stdout.isatty()
+
+# Line buffering, always. Piped into anything, Python block-buffers stdout, so
+# a long-running watcher shows nothing until it exits -- which for a tool whose
+# entire job is live output reads exactly like a broken subscription.
+sys.stdout.reconfigure(line_buffering=True)
+
+
+def sgr(code: str) -> str:
+    return code if TTY else ""
+
+
+DIM = sgr("\033[2m")
+BOLD = sgr("\033[1m")
+GREEN = sgr("\033[32m")
+RED = sgr("\033[31m")
+YELLOW = sgr("\033[33m")
+CYAN = sgr("\033[36m")
+OFF = sgr("\033[0m")
+
+devices: dict[str, dict] = {}
+seen_seq: dict[str, set[int]] = {}
+count = 0
+
+
+def stamp() -> str:
+    return datetime.now().strftime("%H:%M:%S")
+
+
+def on_connect(client, userdata, flags, rc, properties=None):
+    if rc != 0:
+        print(f"{RED}broker refused the connection (rc={rc}){OFF}", file=sys.stderr)
+        return
+    client.subscribe([("scanbridge/+/scan", 1), ("scanbridge/+/status", 1)])
+    if not userdata["json"]:
+        print(f"{DIM}connected to {userdata['host']}:{userdata['port']}, "
+              f"waiting for scans{OFF}")
+
+
+def on_status(dev: str, payload: dict, as_json: bool):
+    state = payload.get("state", "?")
+    was = devices.get(dev, {}).get("state")
+    devices[dev] = payload
+
+    if as_json:
+        print(json.dumps({"type": "status", "device": dev, **payload}), flush=True)
+        return
+    if state == was:
+        return
+
+    if state == "online":
+        mark, colour = "online ", GREEN
+    else:
+        # Reached us either as a clean goodbye or as the broker publishing the
+        # will. From here they are indistinguishable, which is the intent.
+        mark, colour = "OFFLINE", RED
+    ver = payload.get("ver", "?")
+    print(f"{DIM}{stamp()}{OFF}  {colour}{mark}{OFF}  {BOLD}{dev}{OFF} {DIM}v{ver}{OFF}")
+
+
+def on_scan(dev: str, payload: dict, as_json: bool):
+    global count
+    count += 1
+    seq = payload.get("seq")
+    code = payload.get("code", "")
+
+    # QoS 1 is at-least-once, so a redelivery is expected rather than alarming.
+    # Flagging it keeps the duplicate visible without treating it as an error.
+    dup = seq in seen_seq.setdefault(dev, set())
+    seen_seq[dev].add(seq)
+
+    if as_json:
+        print(json.dumps({"type": "scan", "device": dev, "dup": dup, **payload}),
+              flush=True)
+        return
+
+    tag = f" {YELLOW}dup{OFF}" if dup else ""
+    print(f"{DIM}{stamp()}{OFF}  {CYAN}#{seq:<5}{OFF} {BOLD}{dev}{OFF}  "
+          f"{code}{tag}", flush=True)
+
+
+def on_message(client, userdata, msg):
+    parts = msg.topic.split("/")
+    if len(parts) != 3:
+        return
+    _, dev, kind = parts
+
+    try:
+        payload = json.loads(msg.payload.decode("utf-8", "replace"))
+    except json.JSONDecodeError:
+        print(f"{RED}unparseable payload on {msg.topic}: "
+              f"{msg.payload!r}{OFF}", file=sys.stderr)
+        return
+
+    if kind == "status":
+        on_status(dev, payload, userdata["json"])
+    elif kind == "scan":
+        on_scan(dev, payload, userdata["json"])
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("-H", "--host", default="localhost")
+    ap.add_argument("-p", "--port", type=int, default=1883)
+    ap.add_argument("--json", action="store_true",
+                    help="one JSON object per line instead of a table")
+    args = ap.parse_args()
+
+    userdata = {"json": args.json, "host": args.host, "port": args.port}
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, userdata=userdata)
+    client.on_connect = on_connect
+    client.on_message = on_message
+
+    try:
+        client.connect(args.host, args.port, keepalive=30)
+    except OSError as e:
+        print(f"{RED}cannot reach {args.host}:{args.port}: {e}{OFF}", file=sys.stderr)
+        return 1
+
+    try:
+        client.loop_forever()
+    except KeyboardInterrupt:
+        if not args.json:
+            online = sum(1 for d in devices.values() if d.get("state") == "online")
+            print(f"\n{DIM}{count} scans from {len(devices)} device(s), "
+                  f"{online} online{OFF}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

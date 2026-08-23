@@ -43,3 +43,7 @@ CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 # Custom partition table: the stock 1 MB app partition does not fit BLE + WiFi.
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# MQTT. Broker URI is site-specific; set it in sdkconfig.defaults.local.
+CONFIG_SCANBRIDGE_MQTT_URI=""
+CONFIG_SCANBRIDGE_MQTT_QUEUE_DEPTH=32

@@ -1,0 +1,369 @@
+#include "mqtt.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "esp_app_desc.h"
+#include "esp_event.h"
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "mqtt_client.h"
+#include "nvs.h"
+
+#include "wifi.h"
+
+static const char *TAG = "scanbridge.mqtt";
+
+#define TOPIC_MAX   96
+#define ID_MAX      16
+
+/*
+ * Sequence numbers must never repeat, including across a power cut, or the
+ * backend's dedupe turns into silent data loss. Committing one to flash per
+ * scan would be both slow and hard on the part, so a block is reserved at a
+ * time: NVS holds the first sequence number NOT yet handed out, and is only
+ * written when a block runs dry. A reboot therefore skips whatever was left
+ * in the current block -- gaps are fine, reuse is not.
+ */
+#define SEQ_BLOCK   100
+#define NVS_NS      "sb_mqtt"
+#define NVS_KEY_SEQ "seq"
+
+typedef struct {
+    uint32_t seq;
+    int64_t  uptime_ms;
+    uint16_t len;
+    char     code[];
+} scan_item_t;
+
+static char                  s_id[ID_MAX];
+static char                  s_topic_scan[TOPIC_MAX];
+static char                  s_topic_status[TOPIC_MAX];
+static char                  s_topic_config[TOPIC_MAX];
+
+static esp_mqtt_client_handle_t s_client;
+static QueueHandle_t         s_queue;
+static volatile bool         s_up;
+static volatile bool         s_enabled;
+static uint32_t              s_sent;
+static uint32_t              s_dropped;
+
+static uint32_t              s_seq;        /* next to hand out */
+static uint32_t              s_seq_limit;  /* first not yet reserved */
+
+/* ------------------------------------------------------------------ */
+/* identity and sequence                                               */
+
+static void make_identity(void)
+{
+    uint8_t mac[6] = { 0 };
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    snprintf(s_id, sizeof(s_id), "scanbridge-%02x%02x%02x", mac[3], mac[4], mac[5]);
+
+    snprintf(s_topic_scan,   sizeof(s_topic_scan),   "scanbridge/%s/scan",   s_id);
+    snprintf(s_topic_status, sizeof(s_topic_status), "scanbridge/%s/status", s_id);
+    snprintf(s_topic_config, sizeof(s_topic_config), "scanbridge/%s/config", s_id);
+}
+
+static void reserve_seq_block(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) {
+        /* Without persistence the counter still rises within this boot, so
+         * publishing continues; the backend just cannot dedupe across a
+         * reboot. Worth a loud line rather than a silent downgrade. */
+        ESP_LOGE(TAG, "no NVS: sequence numbers will restart on reboot");
+        s_seq_limit = s_seq + SEQ_BLOCK;
+        return;
+    }
+    uint32_t stored = 0;
+    nvs_get_u32(h, NVS_KEY_SEQ, &stored);
+    if (stored < s_seq) {
+        stored = s_seq;
+    }
+    s_seq = stored;
+    s_seq_limit = stored + SEQ_BLOCK;
+    nvs_set_u32(h, NVS_KEY_SEQ, s_seq_limit);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static uint32_t next_seq(void)
+{
+    if (s_seq >= s_seq_limit) {
+        reserve_seq_block();
+    }
+    return s_seq++;
+}
+
+/* ------------------------------------------------------------------ */
+/* payload                                                             */
+
+/*
+ * Barcodes are arbitrary bytes as far as we are concerned -- the payload is
+ * whatever was printed on the label, and a quote or a backslash in it would
+ * produce malformed JSON that the backend silently mis-parses. Escape per
+ * RFC 8259 and drop anything unprintable rather than emitting a raw control
+ * character. Returns false if the destination was too small, which is better
+ * than publishing a truncated code that looks like a different product.
+ */
+static bool json_escape(const char *in, size_t len, char *out, size_t cap)
+{
+    size_t o = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)in[i];
+        const char *esc = NULL;
+        char buf[7];
+
+        switch (c) {
+        case '"':  esc = "\\\""; break;
+        case '\\': esc = "\\\\"; break;
+        case '\n': esc = "\\n";  break;
+        case '\r': esc = "\\r";  break;
+        case '\t': esc = "\\t";  break;
+        default:
+            if (c < 0x20 || c == 0x7f) {
+                snprintf(buf, sizeof(buf), "\\u%04x", c);
+                esc = buf;
+            }
+            break;
+        }
+
+        if (esc) {
+            size_t n = strlen(esc);
+            if (o + n >= cap) {
+                return false;
+            }
+            memcpy(out + o, esc, n);
+            o += n;
+        } else {
+            if (o + 1 >= cap) {
+                return false;
+            }
+            out[o++] = (char)c;
+        }
+    }
+    out[o] = '\0';
+    return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* publisher                                                           */
+
+static void publish_status(bool online)
+{
+    char msg[192];
+    const esp_app_desc_t *app = esp_app_get_description();
+
+    snprintf(msg, sizeof(msg),
+             "{\"state\":\"%s\",\"id\":\"%s\",\"ver\":\"%s\",\"uptime_ms\":%lld}",
+             online ? "online" : "offline", s_id, app->version,
+             esp_timer_get_time() / 1000);
+
+    /* Retained, so a subscriber that connects later still learns the device
+     * exists and what state it is in. The offline copy is registered as the
+     * will, so this same topic carries the answer whether the device said
+     * goodbye or simply vanished. */
+    esp_mqtt_client_publish(s_client, s_topic_status, msg, 0, 1, 1);
+}
+
+static void publisher_task(void *arg)
+{
+    (void)arg;
+    char payload[768];
+    char escaped[512];
+
+    for (;;) {
+        scan_item_t *item;
+        if (xQueueReceive(s_queue, &item, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+
+        /* Hold the scan until there is somewhere to send it. Peeking would be
+         * cleaner but FreeRTOS queues cannot un-receive, so the item stays on
+         * the heap and this task simply waits. */
+        while (!s_up) {
+            vTaskDelay(pdMS_TO_TICKS(250));
+        }
+
+        if (!json_escape(item->code, item->len, escaped, sizeof(escaped))) {
+            ESP_LOGE(TAG, "seq %" PRIu32 " too long to encode, dropping",
+                     item->seq);
+            s_dropped++;
+            free(item);
+            continue;
+        }
+
+        int n = snprintf(payload, sizeof(payload),
+                         "{\"seq\":%" PRIu32 ",\"id\":\"%s\","
+                         "\"code\":\"%s\",\"uptime_ms\":%lld}",
+                         item->seq, s_id, escaped, item->uptime_ms);
+
+        /* QoS 1: at-least-once. Duplicates are handled by the sequence number
+         * at the far end; a lost scan is not recoverable at all. */
+        int mid = esp_mqtt_client_publish(s_client, s_topic_scan, payload, n,
+                                          1, 0);
+        if (mid < 0) {
+            ESP_LOGW(TAG, "publish of seq %" PRIu32 " failed, retrying",
+                     item->seq);
+            vTaskDelay(pdMS_TO_TICKS(500));
+            /* Put it back at the front of the line rather than dropping it. */
+            if (xQueueSendToFront(s_queue, &item, 0) != pdTRUE) {
+                s_dropped++;
+                free(item);
+            }
+            continue;
+        }
+
+        s_sent++;
+        ESP_LOGI(TAG, "published seq %" PRIu32 " (%d bytes)", item->seq, n);
+        free(item);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* events                                                              */
+
+static void on_mqtt_event(void *arg, esp_event_base_t base,
+                          int32_t id, void *data)
+{
+    (void)arg; (void)base;
+    esp_mqtt_event_handle_t e = data;
+
+    switch ((esp_mqtt_event_id_t)id) {
+    case MQTT_EVENT_CONNECTED:
+        s_up = true;
+        ESP_LOGI(TAG, "connected as %s", s_id);
+        publish_status(true);
+        /* Retained config arrives immediately on subscribe, so there is no
+         * request/response dance at startup. */
+        esp_mqtt_client_subscribe(s_client, s_topic_config, 1);
+        break;
+
+    case MQTT_EVENT_DISCONNECTED:
+        s_up = false;
+        ESP_LOGW(TAG, "disconnected");
+        break;
+
+    case MQTT_EVENT_DATA:
+        ESP_LOGI(TAG, "config: %.*s", e->data_len, e->data);
+        break;
+
+    case MQTT_EVENT_ERROR:
+        ESP_LOGW(TAG, "error: transport %d",
+                 e->error_handle ? e->error_handle->error_type : -1);
+        break;
+
+    default:
+        break;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+
+void mqtt_start(void)
+{
+    if (strlen(CONFIG_SCANBRIDGE_MQTT_URI) == 0) {
+        ESP_LOGW(TAG, "no broker configured, scans stay on the console");
+        return;
+    }
+
+    make_identity();
+    reserve_seq_block();
+
+    s_queue = xQueueCreate(CONFIG_SCANBRIDGE_MQTT_QUEUE_DEPTH, sizeof(scan_item_t *));
+    if (s_queue == NULL) {
+        ESP_LOGE(TAG, "no memory for the scan queue, MQTT disabled");
+        return;
+    }
+
+    char will[192];
+    const esp_app_desc_t *app = esp_app_get_description();
+    snprintf(will, sizeof(will),
+             "{\"state\":\"offline\",\"id\":\"%s\",\"ver\":\"%s\"}",
+             s_id, app->version);
+
+    esp_mqtt_client_config_t cfg = {
+        .broker.address.uri = CONFIG_SCANBRIDGE_MQTT_URI,
+        .credentials.client_id = s_id,
+        .session.keepalive = 30,
+        .session.last_will = {
+            .topic = s_topic_status,
+            .msg = will,
+            .msg_len = (int)strlen(will),
+            .qos = 1,
+            .retain = 1,
+        },
+    };
+
+    s_client = esp_mqtt_client_init(&cfg);
+    if (s_client == NULL) {
+        ESP_LOGE(TAG, "client init failed");
+        return;
+    }
+    ESP_ERROR_CHECK(esp_mqtt_client_register_event(
+        s_client, ESP_EVENT_ANY_ID, on_mqtt_event, NULL));
+    ESP_ERROR_CHECK(esp_mqtt_client_start(s_client));
+
+    xTaskCreate(publisher_task, "mqtt_pub", 4096, NULL, 4, NULL);
+
+    s_enabled = true;
+    ESP_LOGI(TAG, "%s -> %s, seq from %" PRIu32,
+             s_id, CONFIG_SCANBRIDGE_MQTT_URI, s_seq);
+}
+
+bool mqtt_publish_scan(const char *code, size_t len)
+{
+    if (!s_enabled) {
+        return false;
+    }
+
+    scan_item_t *item = malloc(sizeof(*item) + len);
+    if (item == NULL) {
+        s_dropped++;
+        return false;
+    }
+    item->seq = next_seq();
+    item->uptime_ms = esp_timer_get_time() / 1000;
+    item->len = (uint16_t)len;
+    memcpy(item->code, code, len);
+
+    /* Zero wait: this runs on the NimBLE host task and must not stall it. A
+     * full queue means the backlog is real and the operator needs to know,
+     * which is the caller's job to signal. */
+    if (xQueueSend(s_queue, &item, 0) != pdTRUE) {
+        ESP_LOGE(TAG, "queue full, dropped seq %" PRIu32, item->seq);
+        s_dropped++;
+        free(item);
+        return false;
+    }
+    return true;
+}
+
+bool mqtt_is_up(void)
+{
+    return s_up;
+}
+
+void mqtt_status(char *out, size_t len)
+{
+    if (!s_enabled) {
+        snprintf(out, len, "mqtt=off");
+        return;
+    }
+    UBaseType_t queued = uxQueueMessagesWaiting(s_queue);
+    snprintf(out, len, "mqtt=%s sent=%" PRIu32 " queued=%u%s",
+             s_up ? "up" : "down", s_sent, (unsigned)queued,
+             s_dropped ? " DROPPED" : "");
+}
+
+const char *mqtt_device_id(void)
+{
+    return s_id;
+}
