@@ -23,6 +23,32 @@ produces a scannable one.
 
 `%%SpecCodeAA` is the way back to HID mode. Render it before you need it.
 
+## Symbology is not reported, but can be
+
+The payload carries no symbology tag: raw ASCII exactly as scanned, `CR`
+suffix, nothing else. That is the factory setting, confirmed both on the wire
+and by the manual marking `AIMENA0` as the default.
+
+Two ways to turn it on, neither of them using the `%%` prefix that the
+`%%SpecCode` family does:
+
+| Payload | Effect |
+|---|---|
+| `AIMENA0` | AIM ID off — **default** |
+| `AIMENA1` / `AIMENA2` | AIM ID before the barcode |
+| `IDENA0` | Code ID off |
+| `IDENA1` / `IDENA2` | Code ID as prefix / suffix |
+| `PRGCID` | define a custom Code ID per symbology |
+| `CLRAID` | clear custom Code IDs |
+
+**AIM ID is the one to prefer.** It is ISO/IEC 15424 — `]C0` Code 128, `]E0`
+EAN-13, `]Q0` QR — so a backend parses it portably rather than depending on a
+vendor's private single-character mapping.
+
+Untested here; the firmware currently assumes no prefix. Enabling it would
+change the payload format, so the identifier should be split into its own field
+rather than left glued to the code, or every lookup downstream breaks.
+
 ## Device facts
 
 | | |
