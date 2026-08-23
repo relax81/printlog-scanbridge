@@ -450,6 +450,34 @@ Data the device nominated.
 The rejection rule is deliberately trivial. The point is the timing and the
 round trip, not the business logic.
 
+## Layout
+
+Three components, none of which know about each other, and a `main/` that is
+only wiring:
+
+```
+components/ble_scanner/   the SA1100 link: scan, connect, discover, subscribe,
+                          reassemble notifications into whole barcodes
+components/netlink/       WiFi station: pick an AP deliberately, stay on it, roam
+components/uplink/        MQTT 5: publish scans, carry verdicts back, presence
+main/                     the LED, the policy joining the three, one heartbeat
+```
+
+`ble_scanner` reports through callbacks rather than acting -- it does not drive
+the LED, publish anything, or know MQTT exists. That is the whole point of the
+split: the scanner link and what the application does about a scan change for
+unrelated reasons. `main.c` went from 867 lines to under 200 doing nothing but
+joining them.
+
+Every component declares explicit `REQUIRES`. `main` does too, which is not the
+default -- an ESP-IDF `main` implicitly depends on every component in the build,
+and that hides what it actually uses.
+
+**The callbacks run on the NimBLE host task.** That is a documented contract in
+`ble_scanner.h`, not an accident: do not block in them and do not touch flash.
+A scan handler that blocks stalls connection events, and on the single-core C5
+it stalls the radio scheduler with them.
+
 ## Partitions
 
 `partitions.csv` replaces the stock single-app table. The default gives the app

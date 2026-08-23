@@ -24,10 +24,8 @@
 /* Brings up the station and returns immediately. Joining, retrying and roaming
  * all happen on a private task. Safe to call with no SSID configured, in which
  * case WiFi is left off entirely and everything below degrades quietly. */
-void wifi_start(void);
+void netlink_start(void);
 
-/* True once an IP has been assigned. */
-bool wifi_is_up(void);
 
 /*
  * Ask for low latency for the next few seconds.
@@ -41,9 +39,9 @@ bool wifi_is_up(void);
  *
  * Cheap and idempotent; calling it on every scan is the intended use.
  */
-void wifi_boost(void);
+void netlink_boost(void);
 
 /* One line of health for the heartbeat, e.g.
  *   "wifi=up rssi=-52 ch=11 drops=0"
  * Always writes something, including when WiFi is disabled or still joining. */
-void wifi_status(char *out, size_t len);
+void netlink_status(char *out, size_t len);

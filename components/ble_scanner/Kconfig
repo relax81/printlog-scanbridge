@@ -1,0 +1,45 @@
+menu "Scanner BLE link"
+
+config BLE_SCANNER_ENCRYPT
+    bool "Pair and encrypt the link"
+    default n
+    help
+        Off by default, and that is a measured decision rather than laziness.
+
+        After a power-on this scanner's SMP stops answering entirely until
+        something wakes its host (a trigger pull does) -- while its ATT layer
+        keeps working throughout. Every pairing strategy tried against it,
+        bonded and unbonded alike, stalled in the same place, so pairing on
+        the connect path made reconnects unreliable for no benefit.
+
+        It also gains little: the scanner sends notifications to any connected
+        central regardless of encryption or CCCD state, so the link cipher
+        only ever resisted passive sniffing. Payload protection belongs to the
+        application layer.
+
+        Turn it on to pair fresh on each connect; nothing is ever stored.
+
+config BLE_SCANNER_NAME
+    string "Advertised name to look for"
+    default "ScanAvengerBLE"
+
+config BLE_SCANNER_SETUP_TIMEOUT_MS
+    int "Give up on connection setup after (ms)"
+    default 3000
+    range 500 30000
+    help
+        Healthy setup measures ~1 s end to end. Past this the link is dropped
+        and scanning restarts, so a peer that connects and then stops
+        answering costs seconds rather than parking the state machine.
+
+config BLE_SCANNER_TEARDOWN_GRACE_MS
+    int "Reset the BLE host if a termination stalls for (ms)"
+    default 2000
+    range 500 30000
+    help
+        A termination during a wedged encryption procedure is accepted and
+        then simply never completes -- observed taking 40 s to die on the SM
+        and LL timers. Past this the NimBLE host is reset outright. WiFi and
+        MQTT are unaffected.
+
+endmenu

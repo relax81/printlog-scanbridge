@@ -1,0 +1,59 @@
+/*
+ * BLE central link to a ScanAvenger SA1100 barcode scanner.
+ *
+ * Owns every BLE call in the firmware: scanning, connecting, GATT discovery,
+ * subscribing, and reassembling the notification stream into whole barcodes.
+ * Nothing outside this component includes a NimBLE header.
+ *
+ * It reports through callbacks rather than acting: it does not drive the LED,
+ * publish anything, or know that MQTT exists. That separation is the point --
+ * the scanner link and what the application does about it change for
+ * unrelated reasons.
+ *
+ * The scanner's GATT layout is undocumented by the vendor and was recovered by
+ * enumeration:
+ *
+ *   service 0xFEEA          vendor UART-over-GATT bridge (16-bit, advertised)
+ *     char 0x2AA1  notify   scanner -> host, barcode bytes + CR
+ *     char 0x2AA2  write    host -> scanner (accepts writes, does nothing)
+ *
+ * Both characteristic UUIDs are SIG-assigned values reused for vendor
+ * purposes -- 0x2AA1 is officially "Magnetic Flux Density - 3D" -- so tools
+ * that pretty-print SIG names will mislabel them.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/*
+ * All three run on the NimBLE host task.
+ *
+ * That is a contract, not an implementation detail: do not block in them, and
+ * do not call anything that writes flash. A scan handler that blocks stalls
+ * connection events for every other peer, and on the single-core production
+ * target it stalls the radio scheduler too. Copy what you need and return.
+ */
+typedef struct {
+    /* One complete barcode, terminator already stripped. `code` is NUL
+     * terminated and valid only for the duration of the call. */
+    void (*on_scan)(const char *code, size_t len);
+    /* Connected, discovered, and subscribed -- data can now arrive. */
+    void (*on_link_up)(void);
+    /* Link lost or setup abandoned; scanning has restarted. */
+    void (*on_link_down)(void);
+} ble_scanner_callbacks_t;
+
+/* Brings up NimBLE and starts scanning. Returns immediately; everything
+ * afterwards happens on the host task. `cb` must outlive the call (a pointer
+ * to a static struct is the intent) and may have null members. */
+void ble_scanner_start(const ble_scanner_callbacks_t *cb);
+
+/* True while connected and subscribed. */
+bool ble_scanner_is_linked(void);
+
+/* One line of link health for a heartbeat, e.g.
+ *   "ble=up itvl=20.00ms scans=3"
+ * Always writes something. Safe from any task. */
+void ble_scanner_status(char *out, size_t len);

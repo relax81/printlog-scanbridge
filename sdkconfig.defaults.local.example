@@ -4,8 +4,8 @@
 # Nothing here belongs in a commit. Credentials aside, an SSID and a broker
 # hostname together are enough to identify a site.
 
-CONFIG_SCANBRIDGE_WIFI_SSID=""
-CONFIG_SCANBRIDGE_WIFI_PASS=""
+CONFIG_NETLINK_SSID=""
+CONFIG_NETLINK_PASS=""
 
 # Empty disables MQTT and leaves scans on the serial console.
-CONFIG_SCANBRIDGE_MQTT_URI="mqtt://broker.lan:1883"
+CONFIG_UPLINK_URI="mqtt://broker.lan:1883"

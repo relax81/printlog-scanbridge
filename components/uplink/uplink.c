@@ -1,4 +1,4 @@
-#include "mqtt.h"
+#include "uplink.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -21,7 +21,6 @@
 #include "mqtt5_client.h"
 #include "nvs.h"
 
-#include "wifi.h"
 
 static const char *TAG = "scanbridge.mqtt";
 
@@ -41,7 +40,7 @@ static const char *TAG = "scanbridge.mqtt";
 #define NVS_KEY_SEQ "seq"
 
 /* No sequence number here: it is assigned by the publisher task, not at
- * enqueue time. next_seq() commits to NVS once per block, and mqtt_publish_scan
+ * enqueue time. next_seq() commits to NVS once per block, and uplink_publish_scan
  * runs on the NimBLE host task -- so allocating there put a flash erase in the
  * BLE path every hundredth scan, which is exactly what this queue exists to
  * prevent. Numbering at publish also keeps next_seq() single-threaded. */
@@ -121,8 +120,20 @@ static void reserve_seq_block(void)
     }
     s_seq = stored;
     s_seq_limit = stored + SEQ_BLOCK;
-    nvs_set_u32(h, NVS_KEY_SEQ, s_seq_limit);
-    nvs_commit(h);
+
+    /* Checked, because an unnoticed failure here is the worst outcome this
+     * module has: the reservation would advance in RAM only, the next boot
+     * would read the last stored limit, and numbers already published would
+     * be handed out again. The backend dedupes those into silent data loss --
+     * exactly what the sequence exists to prevent. */
+    esp_err_t err = nvs_set_u32(h, NVS_KEY_SEQ, s_seq_limit);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "SEQUENCE NOT PERSISTED (%s): a reboot will reuse "
+                      "numbers from %" PRIu32, esp_err_to_name(err), s_seq);
+    }
     nvs_close(h);
 }
 
@@ -187,8 +198,13 @@ static bool json_escape(const char *in, size_t len, char *out, size_t cap)
 
 static void pending_add(uint32_t seq)
 {
-    s_pending[s_pending_next].seq = seq;
+    /* Timestamp first, sequence last. The ring is written by the publisher
+     * task and read by the esp-mqtt event task; with seq written first, a
+     * verdict arriving in between would match the new sequence against the
+     * previous occupant's timestamp and report a round trip seconds wrong.
+     * seq is the validity marker, so it is published last. */
     s_pending[s_pending_next].sent_us = esp_timer_get_time();
+    s_pending[s_pending_next].seq = seq;
     s_pending_next = (s_pending_next + 1) % PENDING_MAX;
 }
 
@@ -290,7 +306,7 @@ static void publisher_task(void *arg)
         uint32_t be_seq = __builtin_bswap32(seq);
         esp_mqtt5_publish_property_config_t props = {
             .payload_format_indicator = 1,   /* UTF-8, and it really is */
-            .message_expiry_interval = CONFIG_SCANBRIDGE_MQTT_SCAN_EXPIRY_S,
+            .message_expiry_interval = CONFIG_UPLINK_SCAN_EXPIRY_S,
             .response_topic = s_topic_verdict,
             .correlation_data = (const char *)&be_seq,
             .correlation_data_len = sizeof(be_seq),
@@ -405,9 +421,9 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
 
 /* ------------------------------------------------------------------ */
 
-void mqtt_start(void)
+void uplink_start(void)
 {
-    if (strlen(CONFIG_SCANBRIDGE_MQTT_URI) == 0) {
+    if (strlen(CONFIG_UPLINK_URI) == 0) {
         ESP_LOGW(TAG, "no broker configured, scans stay on the console");
         return;
     }
@@ -415,7 +431,7 @@ void mqtt_start(void)
     make_identity();
     reserve_seq_block();
 
-    s_queue = xQueueCreate(CONFIG_SCANBRIDGE_MQTT_QUEUE_DEPTH, sizeof(scan_item_t *));
+    s_queue = xQueueCreate(CONFIG_UPLINK_QUEUE_DEPTH, sizeof(scan_item_t *));
     if (s_queue == NULL) {
         ESP_LOGE(TAG, "no memory for the scan queue, MQTT disabled");
         return;
@@ -428,7 +444,7 @@ void mqtt_start(void)
              s_id, app->version);
 
     esp_mqtt_client_config_t cfg = {
-        .broker.address.uri = CONFIG_SCANBRIDGE_MQTT_URI,
+        .broker.address.uri = CONFIG_UPLINK_URI,
         .session.protocol_ver = MQTT_PROTOCOL_V_5,
         .credentials.client_id = s_id,
         .session.keepalive = 30,
@@ -458,17 +474,17 @@ void mqtt_start(void)
      * QoS 1 traffic alive across that same gap, so the verdict for a scan
      * taken just before a roam is still waiting when we come back. */
     esp_mqtt5_connection_property_config_t conn = {
-        .will_delay_interval = CONFIG_SCANBRIDGE_MQTT_WILL_DELAY_S,
-        .session_expiry_interval = CONFIG_SCANBRIDGE_MQTT_SESSION_EXPIRY_S,
+        .will_delay_interval = CONFIG_UPLINK_WILL_DELAY_S,
+        .session_expiry_interval = CONFIG_UPLINK_SESSION_EXPIRY_S,
         .payload_format_indicator = true,
-        .message_expiry_interval = CONFIG_SCANBRIDGE_MQTT_SCAN_EXPIRY_S,
+        .message_expiry_interval = CONFIG_UPLINK_SCAN_EXPIRY_S,
         .request_resp_info = true,
     };
     esp_mqtt5_client_set_connect_property(s_client, &conn);
     ESP_ERROR_CHECK(esp_mqtt_client_register_event(
         s_client, ESP_EVENT_ANY_ID, on_mqtt_event, NULL));
 
-    /* wifi_start() creates the loop; tolerate it either way so the order of
+    /* netlink_start() creates the loop; tolerate it either way so the order of
      * these two calls in app_main() stops being load-bearing. */
     esp_err_t err = esp_event_loop_create_default();
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
@@ -481,10 +497,10 @@ void mqtt_start(void)
 
     s_enabled = true;
     ESP_LOGI(TAG, "%s -> %s, seq from %" PRIu32 " (waiting for an IP)",
-             s_id, CONFIG_SCANBRIDGE_MQTT_URI, s_seq);
+             s_id, CONFIG_UPLINK_URI, s_seq);
 }
 
-bool mqtt_publish_scan(const char *code, size_t len)
+bool uplink_publish_scan(const char *code, size_t len)
 {
     if (!s_enabled) {
         return false;
@@ -511,12 +527,8 @@ bool mqtt_publish_scan(const char *code, size_t len)
     return true;
 }
 
-bool mqtt_is_up(void)
-{
-    return s_up;
-}
 
-void mqtt_status(char *out, size_t len)
+void uplink_status(char *out, size_t len)
 {
     if (!s_enabled) {
         snprintf(out, len, "mqtt=off");
@@ -532,7 +544,3 @@ void mqtt_status(char *out, size_t len)
     }
 }
 
-const char *mqtt_device_id(void)
-{
-    return s_id;
-}

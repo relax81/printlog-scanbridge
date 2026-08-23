@@ -1,4 +1,4 @@
-#include "wifi.h"
+#include "netlink.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -141,24 +141,29 @@ static void boost_expired(void *arg)
     set_ps(WIFI_PS_MIN_MODEM);
 }
 
-void wifi_boost(void)
+void netlink_boost(void)
 {
-#if CONFIG_SCANBRIDGE_WIFI_PS_NONE
+#if CONFIG_NETLINK_PS_NONE
     /* Nothing to lift -- the radio never sleeps in this mode. */
     return;
 #else
     if (!s_enabled) {
         return;
     }
-    if (!s_boosted) {
-        s_boosted = true;
-        set_ps(WIFI_PS_NONE);
-    }
+    /* Unconditional, and that matters. Gating this on s_boosted raced
+     * boost_expired(): a scan landing as the previous window expired would
+     * skip the call, then boost_expired() would restore modem sleep on the
+     * esp_timer task, and the newly armed window would run with power save
+     * ON -- the scan that asked for low latency getting exactly the 561 ms
+     * behaviour the feature exists to prevent. set_ps is cheap and
+     * idempotent, so just always call it. */
+    s_boosted = true;
+    set_ps(WIFI_PS_NONE);
     /* Restart rather than start: a burst of scans should hold the radio awake
      * across the whole burst, not expire in the middle of it. */
     esp_timer_stop(s_boost_timer);
     esp_timer_start_once(s_boost_timer,
-                         (uint64_t)CONFIG_SCANBRIDGE_WIFI_BOOST_MS * 1000);
+                         (uint64_t)CONFIG_NETLINK_BOOST_MS * 1000);
 #endif
 }
 
@@ -198,8 +203,8 @@ static void bump_backoff(void)
 {
     s_fails++;
     s_backoff_ms *= 2;
-    if (s_backoff_ms > CONFIG_SCANBRIDGE_WIFI_MAX_BACKOFF_MS) {
-        s_backoff_ms = CONFIG_SCANBRIDGE_WIFI_MAX_BACKOFF_MS;
+    if (s_backoff_ms > CONFIG_NETLINK_MAX_BACKOFF_MS) {
+        s_backoff_ms = CONFIG_NETLINK_MAX_BACKOFF_MS;
     }
 }
 
@@ -256,7 +261,7 @@ static const char *reason_hint(uint8_t reason)
 static bool pick_best_ap(wifi_ap_record_t *best)
 {
     wifi_scan_config_t sc = {
-        .ssid = (uint8_t *)CONFIG_SCANBRIDGE_WIFI_SSID,
+        .ssid = (uint8_t *)CONFIG_NETLINK_SSID,
         .scan_type = WIFI_SCAN_TYPE_ACTIVE,
         /* Beacons come every ~100 ms. Dwelling for less than that risks
          * missing an AP entirely, which is how a "strongest AP" search
@@ -274,12 +279,15 @@ static bool pick_best_ap(wifi_ap_record_t *best)
     static wifi_ap_record_t recs[SCAN_MAX_AP];
     if (esp_wifi_scan_get_ap_records(&n, recs) != ESP_OK || n == 0) {
         ESP_LOGW(TAG, "scan found no APs");
+        /* That call frees the driver's list on success only; on any error it
+         * stays allocated until the next successful scan. */
+        esp_wifi_clear_ap_list();
         return false;
     }
 
     int found = -1;
     for (uint16_t i = 0; i < n; i++) {
-        if (strcmp((const char *)recs[i].ssid, CONFIG_SCANBRIDGE_WIFI_SSID) != 0) {
+        if (strcmp((const char *)recs[i].ssid, CONFIG_NETLINK_SSID) != 0) {
             continue;
         }
         ESP_LOGI(TAG, "  candidate %02x:%02x:%02x:%02x:%02x:%02x "
@@ -311,8 +319,15 @@ static bool pick_best_ap(wifi_ap_record_t *best)
  */
 static void connect_to(const wifi_ap_record_t *ap)
 {
+    /* Not ESP_ERROR_CHECK: this runs on every join attempt, and rebooting the
+     * device because a config read hiccuped is strictly worse than retrying.
+     * The join loop already handles a failed attempt. */
     wifi_config_t cfg;
-    ESP_ERROR_CHECK(esp_wifi_get_config(WIFI_IF_STA, &cfg));
+    esp_err_t err = esp_wifi_get_config(WIFI_IF_STA, &cfg);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "get_config: %s; retrying", esp_err_to_name(err));
+        return;
+    }
 
     /* Pinning the BSSID is what makes the choice above stick. It also skips
      * the driver's own scan, so the join is a single-channel probe rather
@@ -321,14 +336,18 @@ static void connect_to(const wifi_ap_record_t *ap)
     memcpy(cfg.sta.bssid, ap->bssid, sizeof(cfg.sta.bssid));
     cfg.sta.channel = ap->primary;
 
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
+    err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "set_config: %s; retrying", esp_err_to_name(err));
+        return;
+    }
 
     ESP_LOGI(TAG, "joining %02x:%02x:%02x:%02x:%02x:%02x ch=%u rssi=%d",
              ap->bssid[0], ap->bssid[1], ap->bssid[2],
              ap->bssid[3], ap->bssid[4], ap->bssid[5],
              ap->primary, ap->rssi);
 
-    esp_err_t err = esp_wifi_connect();
+    err = esp_wifi_connect();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "connect: %s", esp_err_to_name(err));
     }
@@ -419,7 +438,7 @@ static void join_task(void *arg)
             connect_to(&best);
         } else {
             s_have_target = false;
-            ESP_LOGW(TAG, "\"%s\" not found in scan", CONFIG_SCANBRIDGE_WIFI_SSID);
+            ESP_LOGW(TAG, "\"%s\" not found in scan", CONFIG_NETLINK_SSID);
             /* Nothing to connect to, so no DISCONNECTED event will arrive to
              * drive the next attempt. Re-arm from here instead. */
             bump_backoff();
@@ -501,7 +520,7 @@ static void on_got_ip(void *arg, esp_event_base_t base,
 
     /* Re-arm on every join: the threshold is against the current AP, and it
      * is one-shot -- the driver disables it after firing. */
-    esp_wifi_set_rssi_threshold(CONFIG_SCANBRIDGE_WIFI_ROAM_RSSI);
+    esp_wifi_set_rssi_threshold(CONFIG_NETLINK_ROAM_RSSI);
 
     ESP_LOGI(TAG, "up: " IPSTR " (drops %" PRIu32 ", roams %" PRIu32 ")",
              IP2STR(&e->ip_info.ip), s_drops, s_roams);
@@ -509,15 +528,21 @@ static void on_got_ip(void *arg, esp_event_base_t base,
 
 /* ------------------------------------------------------------------ */
 
-void wifi_start(void)
+void netlink_start(void)
 {
-    if (strlen(CONFIG_SCANBRIDGE_WIFI_SSID) == 0) {
+    if (strlen(CONFIG_NETLINK_SSID) == 0) {
         ESP_LOGW(TAG, "no SSID configured, running BLE-only");
         return;
     }
 
     ESP_ERROR_CHECK(esp_netif_init());
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    /* Tolerant, so whether netlink or uplink starts first stops mattering.
+     * ESP_ERROR_CHECK here aborted the device when the loop already existed,
+     * which made the call order in app_main() silently load-bearing. */
+    esp_err_t lerr = esp_event_loop_create_default();
+    if (lerr != ESP_OK && lerr != ESP_ERR_INVALID_STATE) {
+        ESP_ERROR_CHECK(lerr);
+    }
     esp_netif_create_default_wifi_sta();
 
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
@@ -529,7 +554,7 @@ void wifi_start(void)
         IP_EVENT, IP_EVENT_STA_GOT_IP, on_got_ip, NULL, NULL));
 
     const esp_timer_create_args_t targs = {
-        .callback = boost_expired, .name = "wifi_boost",
+        .callback = boost_expired, .name = "netlink_boost",
     };
     ESP_ERROR_CHECK(esp_timer_create(&targs, &s_boost_timer));
 
@@ -544,19 +569,19 @@ void wifi_start(void)
      * settled long before the first authentication attempt. connect_to() then
      * only amends BSSID and channel. */
     wifi_config_t cfg = { 0 };
-    strlcpy((char *)cfg.sta.ssid, CONFIG_SCANBRIDGE_WIFI_SSID, sizeof(cfg.sta.ssid));
-    strlcpy((char *)cfg.sta.password, CONFIG_SCANBRIDGE_WIFI_PASS,
+    strlcpy((char *)cfg.sta.ssid, CONFIG_NETLINK_SSID, sizeof(cfg.sta.ssid));
+    strlcpy((char *)cfg.sta.password, CONFIG_NETLINK_PASS,
             sizeof(cfg.sta.password));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
 
     ESP_ERROR_CHECK(esp_wifi_start());
 
-#if CONFIG_SCANBRIDGE_WIFI_PS_NONE
+#if CONFIG_NETLINK_PS_NONE
     ESP_LOGW(TAG, "power save off: lowest latency, highest current");
     set_ps(WIFI_PS_NONE);
 #else
     /* Modem sleep at rest is the whole battery story: the radio is otherwise
-     * receiving continuously. wifi_boost() lifts it for the seconds around a
+     * receiving continuously. netlink_boost() lifts it for the seconds around a
      * scan, which is when latency is actually being watched. */
     set_ps(WIFI_PS_MIN_MODEM);
 #endif
@@ -578,12 +603,8 @@ void wifi_start(void)
     xTaskNotify(s_join_task, 1, eSetValueWithOverwrite);
 }
 
-bool wifi_is_up(void)
-{
-    return s_up;
-}
 
-void wifi_status(char *out, size_t len)
+void netlink_status(char *out, size_t len)
 {
     if (!s_enabled) {
         snprintf(out, len, "wifi=off");

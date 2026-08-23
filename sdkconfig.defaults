@@ -29,12 +29,12 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 # safe to commit -- put the real ones in sdkconfig.defaults.local, which the
 # top-level CMakeLists picks up automatically and .gitignore excludes.
 # With no SSID set the firmware runs BLE-only, exactly as it did in Phase 1.
-CONFIG_SCANBRIDGE_WIFI_SSID=""
-CONFIG_SCANBRIDGE_WIFI_PASS=""
+CONFIG_NETLINK_SSID=""
+CONFIG_NETLINK_PASS=""
 
 # Wake the radio for 4 s after each scan; see main/Kconfig.projbuild.
-CONFIG_SCANBRIDGE_WIFI_BOOST_MS=4000
-CONFIG_SCANBRIDGE_WIFI_ROAM_RSSI=-70
+CONFIG_NETLINK_BOOST_MS=4000
+CONFIG_NETLINK_ROAM_RSSI=-70
 
 # The default flash size is 2 MB, which silently truncates the partition table
 # on a 4 MB board -- the failure is a bare "code=2" from gen_esp32part.py.
@@ -45,11 +45,11 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
 # MQTT. Broker URI is site-specific; set it in sdkconfig.defaults.local.
-CONFIG_SCANBRIDGE_MQTT_URI=""
-CONFIG_SCANBRIDGE_MQTT_QUEUE_DEPTH=32
-CONFIG_SCANBRIDGE_MQTT_WILL_DELAY_S=10
-CONFIG_SCANBRIDGE_MQTT_SESSION_EXPIRY_S=300
-CONFIG_SCANBRIDGE_MQTT_SCAN_EXPIRY_S=3600
+CONFIG_UPLINK_URI=""
+CONFIG_UPLINK_QUEUE_DEPTH=32
+CONFIG_UPLINK_WILL_DELAY_S=10
+CONFIG_UPLINK_SESSION_EXPIRY_S=300
+CONFIG_UPLINK_SCAN_EXPIRY_S=3600
 
 # Espressif's coexistence guidance is to keep the WiFi stack off the CPU
 # running the Bluetooth controller and host, and all three otherwise default

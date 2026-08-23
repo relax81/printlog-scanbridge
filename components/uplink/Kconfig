@@ -1,0 +1,67 @@
+menu "Uplink (MQTT)"
+
+config UPLINK_URI
+    string "MQTT broker URI"
+    default ""
+    help
+        e.g. mqtt://192.0.2.10:1883. Empty disables MQTT and leaves scans
+        on the serial console.
+
+        Note this is plaintext MQTT. Scan payloads cross the LAN in the clear
+        and anyone on it can publish to the same topics. Fine on a bench;
+        the provisioning flow in the brief is where per-device credentials
+        and TLS belong.
+
+config UPLINK_WILL_DELAY_S
+    int "Delay before the broker publishes the will (s)"
+    default 10
+    range 0 300
+    help
+        MQTT 5 Will Delay Interval. The broker holds the offline notice for
+        this long, and discards it entirely if the device reconnects first.
+
+        Without it, presence flaps on every reconnect: a measured AP roam took
+        under a second, but the will fired immediately and the topic went
+        offline then online back to back. Operators learn to ignore a presence
+        indicator that does that, which defeats the point of having one.
+
+        Set it above the worst reconnect you are willing to call healthy.
+
+config UPLINK_SESSION_EXPIRY_S
+    int "Broker holds our session for (s)"
+    default 300
+    range 0 86400
+    help
+        MQTT 5 Session Expiry Interval. The broker keeps subscriptions and
+        undelivered QoS 1 messages for this long after a disconnect, so a
+        verdict published while the device was reconnecting still arrives.
+
+        Effectively a broker-side downlink queue, and the reason a roam does
+        not lose the reply to a scan taken just before it.
+
+config UPLINK_SCAN_EXPIRY_S
+    int "Scans expire after (s)"
+    default 3600
+    range 0 604800
+    help
+        MQTT 5 Message Expiry Interval on published scans. A scan that has sat
+        undelivered for longer than this is dropped by the broker rather than
+        arriving hours late and being processed as if it were current.
+
+        Set it to how stale a scan can be before acting on it is worse than
+        losing it.
+
+config UPLINK_QUEUE_DEPTH
+    int "Scans buffered while offline"
+    default 32
+    range 4 512
+    help
+        Scans held in RAM when the broker is unreachable.
+
+        This is NOT the durable queue the brief requires: it is lost on reset
+        and on a flat battery. It exists so a WiFi blip does not cost scans,
+        and so the wire format and sequence numbering are settled before the
+        flash-backed version is written.
+
+
+endmenu
