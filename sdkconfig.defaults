@@ -1,0 +1,26 @@
+# Bench PoC target. Production is the XIAO ESP32-C5; the BLE central code
+# is identical there, so develop here and retarget later.
+CONFIG_IDF_TARGET="esp32s3"
+
+# BLE via the NimBLE host, central role only.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=n
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
+
+# The scanner bonds Just Works with no IO. Keep the keys across reboots so a
+# power cycle does not re-pair -- its bond table is small and may be FIFO.
+CONFIG_BT_NIMBLE_SECURITY_ENABLE=y
+CONFIG_BT_NIMBLE_SM_LEGACY=y
+CONFIG_BT_NIMBLE_SM_SC=y
+CONFIG_BT_NIMBLE_MAX_BONDS=3
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+
+# The link negotiates a 185-byte ATT MTU, so a whole barcode arrives in one
+# notification. Ask for more than that and let the peripheral cap it.
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=256
+
+# Board is on the S3's native USB (USB-Serial/JTAG, /dev/ttyACM0).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
