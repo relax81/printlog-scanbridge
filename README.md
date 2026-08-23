@@ -10,6 +10,14 @@ whole design — see [docs/decisions.md](docs/decisions.md).
 Bench target is an **ESP32-S3**; the production target is a XIAO ESP32-C5 and
 the code is target-agnostic.
 
+**Probably works with rebrands of the same scanner.** The SA1100 is one badge on
+a widely-relabelled OEM design, and the `%%SpecCode` configuration dialect is
+shared: `juitnow/juit-alacrity-setup` documents 274 of the same codes for an
+"Alacrity" unit, and `%%SpecCode15` is Battery Level in both. NETUM scanners
+stream the same CR-terminated ASCII over a notify characteristic. If you have
+one of those, [docs/scanner.md](docs/scanner.md) is likely to apply — the GATT
+handles are the part worth checking first.
+
 ```
 [SA1100] --BLE--> [ESP32] --MQTT--> [backend]
                      |                  |
