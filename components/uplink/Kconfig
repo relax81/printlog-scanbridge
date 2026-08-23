@@ -64,4 +64,17 @@ config UPLINK_QUEUE_DEPTH
         flash-backed version is written.
 
 
+config UPLINK_CONNECT_TIMEOUT_S
+    int "Complain if the broker is unreachable for (s)"
+    default 30
+    range 5 600
+    help
+        Connecting takes about 40 ms once there is an IP, so anything past a
+        few seconds means something is wrong that esp-mqtt's own backoff is
+        not fixing: a moved broker, a wrong URI, a firewall.
+
+        On expiry the firmware logs loudly and forces a reconnect. It does not
+        reboot: the scan queue is in RAM, so restarting to fix an unreachable
+        broker would discard exactly the scans that could not be sent.
+
 endmenu

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "esp_app_desc.h"
+#include "esp_system.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -66,6 +67,24 @@ static QueueHandle_t         s_queue;
  * event handler runs on esp-mqtt's own task, which holds an internal API lock
  * that esp_mqtt_client_publish() also wants. One publisher, no lock. */
 static volatile bool         s_need_status;
+
+/*
+ * Connecting to the broker is a bounded operation: measured at ~40 ms once an
+ * IP exists. If it has not happened in CONFIG_UPLINK_CONNECT_TIMEOUT_S then
+ * something is wrong that esp-mqtt's own backoff is not resolving -- a moved
+ * broker, a wrong URI, a firewall -- and the device would otherwise sit
+ * looking healthy while delivering nothing.
+ *
+ * This reports and prods; it deliberately does not reboot. The scan queue
+ * lives in RAM, so restarting to fix an unreachable broker would discard
+ * exactly the scans that could not be sent. Recovery by reboot has to wait
+ * for a queue that survives one.
+ *
+ * Zero means we are not waiting on anything.
+ */
+static int64_t               s_connect_due_us;
+static uint32_t              s_connect_stalls;
+static int64_t               s_down_since_us;
 static volatile bool         s_up;
 static volatile bool         s_enabled;
 static bool                  s_started;
@@ -223,6 +242,37 @@ static int32_t pending_take(uint32_t seq)
     return -1;
 }
 
+/*
+ * Why the last boot happened, in a word.
+ *
+ * A panic reboots with a zero-second delay and prints a backtrace to a serial
+ * console nobody is attached to, so in the field every reset looks identical:
+ * the device was there, then it was there again. Putting the reason in the
+ * retained status topic means scanbridge-watch shows it, and a brownout, a
+ * panic and a deliberate restart stop being the same event.
+ *
+ * Especially worth having on a battery device: a brownout says the supply is
+ * the problem, and no amount of firmware reading will tell you that otherwise.
+ */
+static const char *reset_reason_str(void)
+{
+    switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:   return "poweron";
+    case ESP_RST_EXT:       return "external";
+    case ESP_RST_SW:        return "software";
+    case ESP_RST_PANIC:     return "panic";
+    case ESP_RST_INT_WDT:   return "int_wdt";
+    case ESP_RST_TASK_WDT:  return "task_wdt";
+    case ESP_RST_WDT:       return "other_wdt";
+    case ESP_RST_DEEPSLEEP: return "deepsleep";
+    case ESP_RST_BROWNOUT:  return "brownout";
+    case ESP_RST_SDIO:      return "sdio";
+    case ESP_RST_USB:       return "usb";
+    case ESP_RST_JTAG:      return "jtag";
+    default:                return "unknown";
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* publisher                                                           */
 
@@ -232,9 +282,10 @@ static void publish_status(bool online)
     const esp_app_desc_t *app = esp_app_get_description();
 
     snprintf(msg, sizeof(msg),
-             "{\"state\":\"%s\",\"id\":\"%s\",\"ver\":\"%s\",\"uptime_ms\":%lld}",
+             "{\"state\":\"%s\",\"id\":\"%s\",\"ver\":\"%s\","
+             "\"uptime_ms\":%lld,\"reset\":\"%s\"}",
              online ? "online" : "offline", s_id, app->version,
-             esp_timer_get_time() / 1000);
+             esp_timer_get_time() / 1000, reset_reason_str());
 
     /* Retained, so a subscriber that connects later still learns the device
      * exists and what state it is in. The offline copy is registered as the
@@ -244,6 +295,36 @@ static void publish_status(bool online)
     esp_mqtt5_publish_property_config_t none = { 0 };
     esp_mqtt5_client_set_publish_property(s_client, &none);
     esp_mqtt_client_publish(s_client, s_topic_status, msg, 0, 1, 1);
+}
+
+/* Called from the publisher task, which already wakes every 250 ms. No timer
+ * and no cross-task API calls: prodding the client from the esp_timer task
+ * would reach for the same lock esp-mqtt holds while dispatching events. */
+static void check_broker_progress(void)
+{
+    if (s_up || s_connect_due_us == 0) {
+        return;
+    }
+    int64_t now = esp_timer_get_time();
+    if (now < s_connect_due_us) {
+        return;
+    }
+
+    s_connect_stalls++;
+    ESP_LOGE(TAG, "no broker connection for %llds (attempt %" PRIu32 ") -- "
+                  "check %s is reachable; forcing a reconnect",
+             (now - s_down_since_us) / 1000000, s_connect_stalls,
+             CONFIG_UPLINK_URI);
+
+    esp_err_t err = esp_mqtt_client_reconnect(s_client);
+    if (err != ESP_OK) {
+        /* Expected while an attempt is already in flight; not a failure. */
+        ESP_LOGD(TAG, "reconnect: %s", esp_err_to_name(err));
+    }
+    /* Re-arm rather than latch, so the message repeats at a known rate
+     * instead of once. */
+    s_connect_due_us = now +
+        (int64_t)CONFIG_UPLINK_CONNECT_TIMEOUT_S * 1000000;
 }
 
 static void pump_status(void)
@@ -262,6 +343,7 @@ static void publisher_task(void *arg)
 
     for (;;) {
         pump_status();
+        check_broker_progress();
 
         scan_item_t *item;
         /* Timed, not indefinite: this wait doubles as the poll for a pending
@@ -347,6 +429,12 @@ static void on_mqtt_event(void *arg, esp_event_base_t base,
     switch ((esp_mqtt_event_id_t)id) {
     case MQTT_EVENT_CONNECTED:
         s_up = true;
+        s_connect_due_us = 0;
+        if (s_connect_stalls > 0) {
+            ESP_LOGW(TAG, "broker reachable again after %" PRIu32 " stalls",
+                     s_connect_stalls);
+            s_connect_stalls = 0;
+        }
         ESP_LOGI(TAG, "connected as %s", s_id);
         /* Queued, not published here: publishing belongs to one task. */
         s_need_status = true;
@@ -357,6 +445,18 @@ static void on_mqtt_event(void *arg, esp_event_base_t base,
         break;
 
     case MQTT_EVENT_DISCONNECTED:
+        /* Arm only on the transition out of a working connection, never on a
+         * repeat. esp-mqtt raises DISCONNECTED for every failed attempt, so
+         * re-arming here reset the clock roughly every 12 s and the deadline
+         * could never be reached -- the watchdog was structurally unable to
+         * fire in exactly the case it exists for. Caught by pointing it at an
+         * unroutable address and watching the downtime counter go 8s, 3s,
+         * 23s instead of climbing. */
+        if (s_up) {
+            s_down_since_us = esp_timer_get_time();
+            s_connect_due_us = s_down_since_us +
+                (int64_t)CONFIG_UPLINK_CONNECT_TIMEOUT_S * 1000000;
+        }
         s_up = false;
         ESP_LOGW(TAG, "disconnected");
         break;
@@ -416,7 +516,18 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
         return;
     }
     s_started = true;
-    ESP_ERROR_CHECK(esp_mqtt_client_start(s_client));
+    s_down_since_us = esp_timer_get_time();
+    s_connect_due_us = s_down_since_us +
+        (int64_t)CONFIG_UPLINK_CONNECT_TIMEOUT_S * 1000000;
+    esp_err_t serr = esp_mqtt_client_start(s_client);
+    if (serr != ESP_OK) {
+        /* Runtime path -- this fires from the IP event handler, and aborting
+         * the device because the client would not start is worse than
+         * carrying on with the scan queue intact and complaining. */
+        ESP_LOGE(TAG, "client start failed: %s; scans will queue",
+                 esp_err_to_name(serr));
+        s_started = false;
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -440,8 +551,9 @@ void uplink_start(void)
     char will[192];
     const esp_app_desc_t *app = esp_app_get_description();
     snprintf(will, sizeof(will),
-             "{\"state\":\"offline\",\"id\":\"%s\",\"ver\":\"%s\"}",
-             s_id, app->version);
+             "{\"state\":\"offline\",\"id\":\"%s\",\"ver\":\"%s\","
+             "\"reset\":\"%s\"}",
+             s_id, app->version, reset_reason_str());
 
     esp_mqtt_client_config_t cfg = {
         .broker.address.uri = CONFIG_UPLINK_URI,
@@ -500,8 +612,9 @@ void uplink_start(void)
     xTaskCreate(publisher_task, "mqtt_pub", 5120, NULL, 4, NULL);
 
     s_enabled = true;
-    ESP_LOGI(TAG, "%s -> %s, seq from %" PRIu32 " (waiting for an IP)",
-             s_id, CONFIG_UPLINK_URI, s_seq);
+    ESP_LOGI(TAG, "%s -> %s, seq from %" PRIu32 " (waiting for an IP); "
+                  "last reset: %s",
+             s_id, CONFIG_UPLINK_URI, s_seq, reset_reason_str());
 }
 
 bool uplink_publish_scan(const char *code, size_t len)
@@ -539,9 +652,16 @@ void uplink_status(char *out, size_t len)
         return;
     }
     UBaseType_t queued = uxQueueMessagesWaiting(s_queue);
-    int n = snprintf(out, len, "mqtt=%s sent=%" PRIu32 " queued=%u%s",
+    int n;
+    if (!s_up && s_down_since_us != 0) {
+        n = snprintf(out, len, "mqtt=down %llds sent=%" PRIu32 " queued=%u%s",
+                     (esp_timer_get_time() - s_down_since_us) / 1000000,
+                     s_sent, (unsigned)queued, s_dropped ? " DROPPED" : "");
+    } else {
+        n = snprintf(out, len, "mqtt=%s sent=%" PRIu32 " queued=%u%s",
                      s_up ? "up" : "down", s_sent, (unsigned)queued,
                      s_dropped ? " DROPPED" : "");
+    }
     if (s_verdicts > 0 && n > 0 && (size_t)n < len) {
         snprintf(out + n, len - n, " verdicts=%" PRIu32 " avg=%" PRIu32 "ms",
                  s_verdicts, s_verdict_ms_total / s_verdicts);

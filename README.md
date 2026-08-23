@@ -516,6 +516,57 @@ Worth keeping 25–30% margin rather than trimming to fit: the only detector
 configured is `CONFIG_FREERTOS_CHECK_STACKOVERFLOW_CANARY`, which reports at
 the next context switch — well after the corruption.
 
+## Watchdogs
+
+Four are in play and they protect against different things. Only two are ours.
+
+| | what it catches |
+|---|---|
+| `ESP_INT_WDT` (300 ms) | an ISR that never returns |
+| `ESP_TASK_WDT` (5 s, **idle tasks only**) | a runaway task starving the system |
+| setup watchdog (3 s + 2 s) | a scanner that connects and stops answering |
+| broker watchdog (30 s) | a link that is up while delivering nothing |
+
+**The custom tasks are deliberately not subscribed to the task watchdog**, and
+that is worth stating because it looks like an oversight. `wifi_join` waits on
+`ulTaskNotifyTake(portMAX_DELAY)` and legitimately does nothing for days when
+WiFi is stable; `publisher_task` yields properly. The TWDT fires when a
+subscribed task fails to reset it in time, so subscribing these means either
+false panics or adding artificial wakeups purely to pet the dog — restructuring
+correct code to satisfy a tool measuring the wrong thing. It is watching the
+idle tasks, which is the configuration that actually earns its keep.
+
+What was genuinely unprotected is not CPU starvation but **liveness of
+purpose**: every task yielding, nothing firing, and no scans reaching the
+backend. That is what the two bounded-operation watchdogs are for. Both follow
+the same shape — watch one operation whose normal duration is *measured*, and
+escalate when it is exceeded:
+
+- connection setup measures ~1 s → give up at 3 s, reset the BLE host at 5 s
+- broker connect measures ~40 ms → complain and force a reconnect at 30 s
+
+### Nothing reboots to recover, on purpose
+
+The scan queue is in RAM. Restarting to fix an unreachable broker would discard
+exactly the scans that could not be sent — trading a recoverable outage for
+permanent data loss. Reboot-as-recovery has to wait for a queue that survives a
+reboot, which makes the flash-backed queue a prerequisite for the recovery
+policy rather than an independent nicety.
+
+### Reset reason
+
+Panics reboot with a zero-second delay and print a backtrace to a console
+nobody is attached to, so in the field every reset looked identical: the device
+was there, then it was there again. `esp_reset_reason()` now rides in the
+retained status topic and `scanbridge-watch` colours the alarming ones red:
+
+```
+14:49:49  online   scanbridge-a1b2c3 vf53d069  reset:usb
+```
+
+`brownout` in particular is a supply problem no amount of firmware reading
+would reveal — worth having before the C5 goes on a LiPo.
+
 ## Partitions
 
 `partitions.csv` replaces the stock single-app table. The default gives the app

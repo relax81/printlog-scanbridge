@@ -83,3 +83,5 @@ CONFIG_MQTT_PROTOCOL_5=y
 #   nimble_host  1724 / 4096   42%
 #   mqtt_pub     2096 / 5120   41%
 #   wifi_join    2516 / 4096   61%
+
+CONFIG_UPLINK_CONNECT_TIMEOUT_S=30

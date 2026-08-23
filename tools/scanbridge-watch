@@ -78,7 +78,21 @@ def on_status(dev: str, payload: dict, as_json: bool):
         # will. From here they are indistinguishable, which is the intent.
         mark, colour = "OFFLINE", RED
     ver = payload.get("ver", "?")
-    print(f"{DIM}{stamp()}{OFF}  {colour}{mark}{OFF}  {BOLD}{dev}{OFF} {DIM}v{ver}{OFF}")
+    reset = payload.get("reset")
+
+    # A reset reason worth noticing gets called out rather than dimmed. On a
+    # battery device "brownout" means the supply, not the firmware, and a
+    # panic or watchdog reset is a bug that has already happened -- neither
+    # should look like a routine restart.
+    note = ""
+    if reset and state == "online":
+        alarming = reset in ("panic", "brownout", "int_wdt", "task_wdt",
+                             "other_wdt")
+        tint = RED if alarming else DIM
+        note = f"  {tint}reset:{reset}{OFF}"
+
+    print(f"{DIM}{stamp()}{OFF}  {colour}{mark}{OFF}  {BOLD}{dev}{OFF} "
+          f"{DIM}v{ver}{OFF}{note}")
 
 
 def on_scan(dev: str, payload: dict, as_json: bool):
