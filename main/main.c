@@ -82,7 +82,7 @@ static uint16_t s_rx_cccd_handle;
  * forever. From the scanner's side it looked paired, which is the worst kind
  * of stuck: both ends believe something different and neither retries.
  */
-#define SETUP_TIMEOUT_MS  10000
+#define SETUP_TIMEOUT_MS  5000
 
 static esp_timer_handle_t    s_setup_timer;
 static struct ble_npl_event  s_setup_fail_ev;
@@ -93,6 +93,9 @@ static TimerHandle_t  s_idle_timer;
 static uint32_t       s_scan_count;
 
 static void start_scan(void);
+static void begin_gatt(void);
+static int on_svc(uint16_t conn, const struct ble_gatt_error *err,
+                  const struct ble_gatt_svc *svc, void *arg);
 static void setup_watchdog_stop(void);
 static int on_cccd_read(uint16_t conn, const struct ble_gatt_error *err,
                         struct ble_gatt_attr *attr, void *arg);
@@ -175,6 +178,50 @@ static void led_init(void)
     ESP_ERROR_CHECK(esp_timer_create(&targs, &s_led_off_timer));
     s_led_lock = xSemaphoreCreateMutex();
     LED_SEARCHING();
+}
+
+static int64_t s_connect_us;
+
+/* Consecutive encryption failures against the scanner.
+ *
+ * The two causes cannot be told apart from this side. A radio blip or a
+ * half-asleep low-battery scanner produces a timeout and the right move is
+ * to keep the bond and retry. A stale bond -- our LTK survived, the scanner's
+ * copy did not, which its store evidently does not guarantee across a dead
+ * battery -- produces *the same timeout*, because this stack does not reject
+ * an unknown key, it just never answers, and the MIC failure that would
+ * prove the key bad only surfaces if encrypted traffic actually flows.
+ *
+ * Deleting on the first failure re-pairs needlessly on every blip. Never
+ * deleting on timeouts loops forever on a stale bond (observed: a reconnect
+ * attempt every watchdog period, indefinitely, until a scan happened to force
+ * traffic and a MIC failure). So: tolerate one, escalate on the second.
+ * Just Works pairing costs ~300 ms, so the escalation is nearly free. */
+static uint8_t s_enc_fails;
+static bool    s_awaiting_enc;
+
+/* MTU first, then discovery from its callback: one GATT procedure in flight
+ * at a time, always after encryption. */
+static int on_mtu_exchanged(uint16_t conn, const struct ble_gatt_error *err,
+                            uint16_t mtu, void *arg)
+{
+    (void)mtu; (void)arg;
+    if (err->status != 0) {
+        ESP_LOGW(TAG, "MTU exchange failed: %d (continuing at default)",
+                 err->status);
+    }
+    ble_gattc_disc_svc_by_uuid(conn, BLE_UUID16_DECLARE(UUID_SVC_DATA),
+                               on_svc, NULL);
+    return 0;
+}
+
+static void begin_gatt(void)
+{
+    int rc = ble_gattc_exchange_mtu(s_conn_handle, on_mtu_exchanged, NULL);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "exchange_mtu failed: %d; dropping link", rc);
+        ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -277,6 +324,8 @@ static int on_cccd_written(uint16_t conn, const struct ble_gatt_error *err,
         return 0;
     }
     setup_watchdog_stop();
+    ESP_LOGI(TAG, "setup complete in %lld ms",
+             (esp_timer_get_time() - s_connect_us) / 1000);
     LED_LINKED();
     /* Read the CCCD back: a write that returns success is not proof the
      * peripheral stored it. */
@@ -455,20 +504,18 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         s_rx_val_handle = 0;
         s_rx_cccd_handle = 0;
         ESP_LOGI(TAG, "connected, handle %u", s_conn_handle);
+        s_connect_us = esp_timer_get_time();
         setup_watchdog_start();
 
-        /* The scanner asks for a 7.5 ms interval with slave latency 100 and a
-         * 3 s supervision timeout. That is a lot of radio contention and only
-         * ~4x margin between its longest sanctioned silence and the timeout,
-         * which gets thin once WiFi shares the radio. Ask for something calmer:
-         * 30 ms interval, no latency, 6 s supervision. */
-        struct ble_gap_upd_params up = {
-            .itvl_min = 24,   /* 24 * 1.25 ms = 30 ms */
-            .itvl_max = 40,   /* 50 ms */
-            .latency  = 0,
-            .supervision_timeout = 600, /* 600 * 10 ms = 6 s */
-        };
-        ble_gap_update_params(s_conn_handle, &up);
+        /* Deliberately NO connection-parameter update here. One used to be
+         * issued at this point, and two facts killed it. First, it never
+         * stuck: the scanner requests 20 ms with latency 0 moments later and
+         * wins, every time, so the request bought nothing. Second, it is an
+         * LL procedure launched at a peer that is negotiating its own
+         * parameters and about to be asked to pair -- and once WiFi joined
+         * the radio, that pile-up reproducibly ended with the scanner never
+         * answering the encryption request at all (SM timeout, status 13).
+         * The 2013-era stack tolerates one thing at a time. */
 
         /* Everything else waits for BLE_GAP_EVENT_LINK_ESTAB. This NimBLE
          * splits connection setup in two, and CONNECT fires before the link
@@ -480,6 +527,19 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGW(TAG, "disconnected (reason 0x%x); rescanning",
                  event->disconnect.reason);
+        if (s_awaiting_enc) {
+            /* Encryption never resolved and ENC_CHANGE never fired, so the
+             * failure was not counted there. Count it here, or a peer that
+             * drops the link instead of answering starves the escalation. */
+            s_awaiting_enc = false;
+            s_enc_fails++;
+            if (s_enc_fails >= 2) {
+                ESP_LOGW(TAG, "second unresolved encryption attempt; "
+                              "deleting the bond");
+                ble_store_util_delete_peer(&event->disconnect.conn.peer_id_addr);
+                s_enc_fails = 0;
+            }
+        }
         s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
         s_len = 0;
         setup_watchdog_stop();
@@ -521,6 +581,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_ENC_CHANGE: {
         struct ble_gap_conn_desc d;
         int rc2 = ble_gap_conn_find(s_conn_handle, &d);
+        s_awaiting_enc = false;
         ESP_LOGI(TAG, "encryption change: status %d, encrypted=%d bonded=%d",
                  event->enc_change.status,
                  rc2 == 0 ? d.sec_state.encrypted : -1,
@@ -547,25 +608,27 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
             bool key_problem = (st == BLE_HS_HCI_ERR(BLE_ERR_CONN_TERM_MIC)) ||
                                (st >= BLE_HS_ERR_SM_PEER_BASE &&
                                 st < BLE_HS_ERR_SM_PEER_BASE + 0x100);
+            s_enc_fails++;
 
-            if (key_problem && rc2 == 0) {
-                ESP_LOGW(TAG, "encryption failed (0x%04x): bad key; "
-                              "deleting stale bond", st);
+            if ((key_problem || s_enc_fails >= 2) && rc2 == 0) {
+                ESP_LOGW(TAG, "encryption failed (0x%04x, attempt %u)%s; "
+                              "deleting the bond and pairing fresh", st,
+                         s_enc_fails,
+                         key_problem ? ": bad key" : "");
                 int drc = ble_store_util_delete_peer(&d.peer_id_addr);
-                ESP_LOGW(TAG, "bond delete -> %d; will re-pair on reconnect",
-                         drc);
+                ESP_LOGW(TAG, "bond delete -> %d", drc);
+                s_enc_fails = 0;
             } else {
-                ESP_LOGW(TAG, "encryption failed (0x%04x)%s; keeping the bond "
-                              "and retrying", st,
+                ESP_LOGW(TAG, "encryption failed (0x%04x); keeping the bond, "
+                              "one more try%s", st,
                          st == BLE_HS_ETIMEOUT ? " -- scanner never answered"
                                                : "");
             }
             ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
             return 0;
         }
-        ble_gattc_disc_svc_by_uuid(s_conn_handle,
-                                   BLE_UUID16_DECLARE(UUID_SVC_DATA),
-                                   on_svc, NULL);
+        s_enc_fails = 0;   /* consecutive means consecutive */
+        begin_gatt();
         return 0;
     }
 
@@ -584,7 +647,10 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
 
     case BLE_GAP_EVENT_LINK_ESTAB: {
         ESP_LOGI(TAG, "link established");
-        ble_gattc_exchange_mtu(s_conn_handle, NULL, NULL);
+        /* No MTU exchange here. It used to fire before pairing, which put an
+         * ATT request in flight while SMP was starting; begin_gatt() runs it
+         * after encryption instead, and discovery follows from its callback,
+         * so the scanner sees exactly one procedure at a time. */
 
         /* Encrypt before touching GATT. The scanner accepts discovery and a
          * CCCD write on a plaintext link, reports the CCCD as set, and then
@@ -592,9 +658,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
          * idle link. NimBLE centrals do not encrypt on their own. */
 #if !SCANBRIDGE_BOND
         ESP_LOGW(TAG, "SCANBRIDGE_BOND=0: skipping pairing, plaintext link");
-        ble_gattc_disc_svc_by_uuid(s_conn_handle,
-                                   BLE_UUID16_DECLARE(UUID_SVC_DATA),
-                                   on_svc, NULL);
+        begin_gatt();
         return 0;
 #endif
         int sec = ble_gap_security_initiate(s_conn_handle);
@@ -603,9 +667,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
              * only ever started from that event. This was a dead end: the
              * link stayed up, unsubscribed, amber, indefinitely. */
             ESP_LOGI(TAG, "already encrypted; going straight to discovery");
-            ble_gattc_disc_svc_by_uuid(s_conn_handle,
-                                       BLE_UUID16_DECLARE(UUID_SVC_DATA),
-                                       on_svc, NULL);
+            begin_gatt();
         } else if (sec != 0) {
             /* Do not carry on unencrypted: the link would look healthy and
              * deliver nothing. Drop it and let the reconnect path retry. */
@@ -616,6 +678,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
              * ignored" and "pairing was never requested" produce identical
              * output, which is exactly the ambiguity that made this hard to
              * find. The watchdog covers the peer never replying. */
+            s_awaiting_enc = true;
             ESP_LOGI(TAG, "pairing requested, waiting for the scanner");
         }
         return 0;

@@ -429,11 +429,29 @@ Three fixes:
   `security_initiate()` returns `EALREADY` and no event follows -- the same
   hang occurred for a completely different reason. It now goes straight to
   discovery.
-- **Bond deletion was too eager.** Any encryption failure deleted the bond.
-  A timeout is not a bad key: the scanner simply never answered, and throwing
-  the bond away forces a needless re-pair that is slower and just as likely to
-  time out again. Deletion is now scoped to HCI MIC failure and the SM peer
-  error range, which are the cases that really do mean the key is wrong.
+- **Bond deletion escalates instead of guessing.** The two causes of an
+  encryption failure cannot be told apart from this side. A radio blip or a
+  half-asleep low-battery scanner produces a timeout, and the right move is to
+  keep the bond and retry. A *stale* bond -- our LTK survived, the scanner's
+  copy did not, which its store does not guarantee across a dead battery --
+  produces **the same timeout**, because this stack does not reject an unknown
+  key, it just never answers; the MIC failure that would prove the key bad only
+  surfaces if encrypted traffic flows. (That is why the folk remedy worked:
+  scanning while stuck forced traffic, the MIC check failed, and the link
+  finally died.) Deleting on the first failure re-pairs needlessly on every
+  blip; never deleting on timeouts loops forever on a stale key -- both were
+  shipped at some point during this project. So: tolerate one failure, delete
+  the bond on the second consecutive one. Just Works pairing costs ~300 ms,
+  which makes escalation nearly free.
+
+One caveat, measured: when the scanner wedges mid-encryption, the *teardown* is
+slow and not ours to hurry. The watchdog terminates at 5 s, but the controller
+cannot complete the termination while the LL encryption procedure is pending
+with an unresponsive peer -- one observed cycle took 30 s (the SM timeout) plus
+10 s (LL response timeout) before the link actually died. Worst case observed,
+fully unattended: ~55 s from first connect to subscribed, against ~3 s when the
+scanner is healthy. The state machine recovers on its own either way; the dead
+air in the middle belongs to the peer.
 
 The success path is logged too (`pairing requested, waiting for the scanner`).
 Without it, "pairing was requested and ignored" and "pairing was never
