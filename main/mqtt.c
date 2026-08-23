@@ -9,6 +9,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "esp_netif.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -51,6 +52,7 @@ static esp_mqtt_client_handle_t s_client;
 static QueueHandle_t         s_queue;
 static volatile bool         s_up;
 static volatile bool         s_enabled;
+static bool                  s_started;
 static uint32_t              s_sent;
 static uint32_t              s_dropped;
 
@@ -265,6 +267,27 @@ static void on_mqtt_event(void *arg, esp_event_base_t base,
     }
 }
 
+/*
+ * The client is not started until there is an IP.
+ *
+ * Starting it at boot means one guaranteed-doomed connect attempt before WiFi
+ * has associated, and esp-mqtt then sits out its 10 s reconnect backoff -- so
+ * a device whose network was up at 1.8 s did not reach the broker until 15.4 s,
+ * for no reason but the order of two function calls. It also put a spurious
+ * transport error in the log on every single boot, which is exactly the kind
+ * of routine noise that trains people to ignore real errors.
+ */
+static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    (void)arg; (void)base; (void)id; (void)data;
+
+    if (s_client == NULL || s_started) {
+        return;
+    }
+    s_started = true;
+    ESP_ERROR_CHECK(esp_mqtt_client_start(s_client));
+}
+
 /* ------------------------------------------------------------------ */
 
 void mqtt_start(void)
@@ -309,12 +332,20 @@ void mqtt_start(void)
     }
     ESP_ERROR_CHECK(esp_mqtt_client_register_event(
         s_client, ESP_EVENT_ANY_ID, on_mqtt_event, NULL));
-    ESP_ERROR_CHECK(esp_mqtt_client_start(s_client));
+
+    /* wifi_start() creates the loop; tolerate it either way so the order of
+     * these two calls in app_main() stops being load-bearing. */
+    esp_err_t err = esp_event_loop_create_default();
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+        ESP_ERROR_CHECK(err);
+    }
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(
+        IP_EVENT, IP_EVENT_STA_GOT_IP, on_got_ip, NULL, NULL));
 
     xTaskCreate(publisher_task, "mqtt_pub", 4096, NULL, 4, NULL);
 
     s_enabled = true;
-    ESP_LOGI(TAG, "%s -> %s, seq from %" PRIu32,
+    ESP_LOGI(TAG, "%s -> %s, seq from %" PRIu32 " (waiting for an IP)",
              s_id, CONFIG_SCANBRIDGE_MQTT_URI, s_seq);
 }
 

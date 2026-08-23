@@ -402,7 +402,23 @@ board and a working idle one look identical.
 
 ## MQTT
 
-Scans are published to the broker in `CONFIG_SCANBRIDGE_MQTT_URI`. The device names
+Scans are published to the broker in `CONFIG_SCANBRIDGE_MQTT_URI` — `mqtt://broker.lan:1883`
+here, resolved by the OPNsense box, which registers DHCP leases in DNS so the
+name follows the host if its lease moves. Worth using a name rather than the
+address: this box is a DHCP client, and when the address goes stale the symptom
+is a bare transport error with everything else looking healthy.
+
+`broker.local` is **not** an alternative. It resolves to a Tailscale IPv6 address
+(`fd7a:115c:...`), not the LAN IPv4, so pointing the firmware at it would fail in
+a way indistinguishable from a dead broker.
+
+The client is not started until the station has an IP. Starting it at boot buys
+one guaranteed-doomed connect attempt and then esp-mqtt's 10 s reconnect
+backoff, so a device whose network was up at 1.8 s did not reach the broker
+until 15.4 s — and logged a transport error on every boot, which is how people
+learn to ignore real errors. Deferred, it connects 40 ms after the IP arrives.
+
+The device names
 itself from its MAC — `scanbridge-a1b2c3` — and owns three topics under it:
 
 | Topic | Direction | QoS | Retained |
