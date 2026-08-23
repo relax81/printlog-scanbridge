@@ -49,7 +49,10 @@ CONFIG_UPLINK_URI=""
 CONFIG_UPLINK_QUEUE_DEPTH=32
 CONFIG_UPLINK_WILL_DELAY_S=10
 CONFIG_UPLINK_SESSION_EXPIRY_S=300
-CONFIG_UPLINK_SCAN_EXPIRY_S=3600
+# 60 s, not an hour. A scan is only answerable while its operator is still
+# there; the broker should drop a late one rather than deliver it as current.
+CONFIG_UPLINK_SCAN_EXPIRY_S=60
+CONFIG_UPLINK_MAX_SCAN_AGE_S=60
 
 # Espressif's coexistence guidance is to keep the WiFi stack off the CPU
 # running the Bluetooth controller and host, and all three otherwise default

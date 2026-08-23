@@ -64,6 +64,20 @@ config UPLINK_QUEUE_DEPTH
         flash-backed version is written.
 
 
+config UPLINK_MAX_SCAN_AGE_S
+    int "Discard a held scan older than (s)"
+    default 60
+    range 5 3600
+    help
+        The queue is a jitter buffer, not a store.
+
+        This device owes an answer for every scan, and an answer is only
+        useful while the operator is still at the item it came from. A scan
+        published ten minutes late gets a verdict nobody can act on, and the
+        backend processes a stale event as current -- worse than having
+        dropped it. Size this to how long an operator might plausibly still
+        be standing there.
+
 config UPLINK_CONNECT_TIMEOUT_S
     int "Complain if the broker is unreachable for (s)"
     default 30

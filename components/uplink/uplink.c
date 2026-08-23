@@ -20,6 +20,7 @@
  * still undefined when the first one uses them. mqtt_client.h has to lead. */
 #include "mqtt_client.h"
 #include "mqtt5_client.h"
+#include "cJSON.h"
 #include "nvs.h"
 
 
@@ -67,6 +68,7 @@ static QueueHandle_t         s_queue;
  * event handler runs on esp-mqtt's own task, which holds an internal API lock
  * that esp_mqtt_client_publish() also wants. One publisher, no lock. */
 static volatile bool         s_need_status;
+static uplink_callbacks_t    s_cb;
 
 /*
  * Connecting to the broker is a bounded operation: measured at ~40 ms once an
@@ -358,6 +360,26 @@ static void publisher_task(void *arg)
         while (!s_up) {
             vTaskDelay(pdMS_TO_TICKS(250));
         }
+
+        /*
+         * Drop what has gone stale rather than publishing it.
+         *
+         * This queue is a jitter buffer, not a store. A scan is only useful
+         * while the operator is still standing at the item it came from: the
+         * whole point is the accept/reject answer, and an answer to a scan
+         * from ten minutes ago cannot be acted on by anyone. Publishing it
+         * anyway is worse than dropping it -- the backend would process a
+         * stale event as current, which is the same mistake the message
+         * expiry interval exists to prevent at the broker.
+         */
+        int64_t age_ms = (esp_timer_get_time() / 1000) - item->uptime_ms;
+        if (age_ms > (int64_t)CONFIG_UPLINK_MAX_SCAN_AGE_S * 1000) {
+            ESP_LOGW(TAG, "dropping a scan held %llds -- too old to answer",
+                     age_ms / 1000);
+            s_dropped++;
+            free(item);
+            continue;
+        }
         pump_status();   /* the link may have come back while we waited */
 
         if (!json_escape(item->code, item->len, escaped, sizeof(escaped))) {
@@ -430,6 +452,9 @@ static void on_mqtt_event(void *arg, esp_event_base_t base,
     case MQTT_EVENT_CONNECTED:
         s_up = true;
         s_connect_due_us = 0;
+        if (s_cb.on_up) {
+            s_cb.on_up();
+        }
         if (s_connect_stalls > 0) {
             ESP_LOGW(TAG, "broker reachable again after %" PRIu32 " stalls",
                      s_connect_stalls);
@@ -458,6 +483,9 @@ static void on_mqtt_event(void *arg, esp_event_base_t base,
                 (int64_t)CONFIG_UPLINK_CONNECT_TIMEOUT_S * 1000000;
         }
         s_up = false;
+        if (s_cb.on_down) {
+            s_cb.on_down();
+        }
         ESP_LOGW(TAG, "disconnected");
         break;
 
@@ -469,6 +497,33 @@ static void on_mqtt_event(void *arg, esp_event_base_t base,
                 memcpy(&seq, e->property->correlation_data, 4);
                 seq = __builtin_bswap32(seq);
             }
+            /*
+             * Parsed with cJSON rather than a strstr for "ok":true. The
+             * payload comes from a backend this firmware does not control,
+             * and a substring match would read {"note":"ok:true"} as an
+             * acceptance. A rejection is the one answer that must never be
+             * misread as approval, so an unparseable verdict is a rejection.
+             */
+            bool accepted = false;
+            const char *reason = NULL;
+            size_t reason_len = 0;
+            cJSON *root = cJSON_ParseWithLength(e->data, e->data_len);
+            if (root != NULL) {
+                cJSON *ok = cJSON_GetObjectItemCaseSensitive(root, "ok");
+                accepted = cJSON_IsTrue(ok);
+                cJSON *r = cJSON_GetObjectItemCaseSensitive(root, "reason");
+                if (cJSON_IsString(r) && r->valuestring != NULL) {
+                    reason = r->valuestring;
+                    reason_len = strlen(reason);
+                }
+            } else {
+                ESP_LOGE(TAG, "unparseable verdict; treating as a rejection");
+            }
+            if (s_cb.on_verdict) {
+                s_cb.on_verdict(accepted, reason, reason_len);
+            }
+            cJSON_Delete(root);
+
             int32_t ms = pending_take(seq);
             if (ms >= 0) {
                 s_verdicts++;
@@ -532,8 +587,12 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
 
 /* ------------------------------------------------------------------ */
 
-void uplink_start(void)
+void uplink_start(const uplink_callbacks_t *cb)
 {
+    if (cb != NULL) {
+        s_cb = *cb;
+    }
+
     if (strlen(CONFIG_UPLINK_URI) == 0) {
         ESP_LOGW(TAG, "no broker configured, scans stay on the console");
         return;
@@ -617,16 +676,16 @@ void uplink_start(void)
              s_id, CONFIG_UPLINK_URI, s_seq, reset_reason_str());
 }
 
-bool uplink_publish_scan(const char *code, size_t len)
+uplink_result_t uplink_publish_scan(const char *code, size_t len)
 {
     if (!s_enabled) {
-        return false;
+        return UPLINK_DROPPED;
     }
 
     scan_item_t *item = malloc(sizeof(*item) + len);
     if (item == NULL) {
         s_dropped++;
-        return false;
+        return UPLINK_DROPPED;
     }
     item->uptime_ms = esp_timer_get_time() / 1000;
     item->len = (uint16_t)len;
@@ -639,9 +698,9 @@ bool uplink_publish_scan(const char *code, size_t len)
         ESP_LOGE(TAG, "queue full, dropped a scan (%u bytes)", item->len);
         s_dropped++;
         free(item);
-        return false;
+        return UPLINK_DROPPED;
     }
-    return true;
+    return s_up ? UPLINK_SENT : UPLINK_HELD;
 }
 
 

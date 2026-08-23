@@ -83,10 +83,13 @@ static void led_flash(uint8_t r, uint8_t g, uint8_t b)
     esp_timer_start_once(s_led_off_timer, LED_PULSE_US);
 }
 
-#define LED_SEARCHING()  led_base(24, 10, 0)   /* amber */
-#define LED_LINKED()     led_base(0, 0, 10)    /* dim blue idle */
-#define LED_SCAN()       led_flash(0, 60, 0)   /* green flash: captured */
-#define LED_LOST()       led_flash(80, 0, 0)   /* red flash: NOT captured */
+#define LED_READY()      led_base(0, 0, 10)    /* dim blue: can answer */
+#define LED_NOTREADY()   led_base(24, 10, 0)   /* amber: cannot answer */
+#define LED_REJECTED()   led_base(60, 0, 0)    /* red, latched */
+#define LED_ACCEPTED()   led_flash(0, 90, 0)   /* bright green pulse */
+#define LED_SCAN()       led_flash(0, 60, 0)   /* green: sent, answer coming */
+#define LED_HELD()       led_flash(70, 30, 0)  /* amber: no link, no answer */
+#define LED_LOST()       led_flash(80, 0, 0)   /* red: gone */
 
 static void led_init(void)
 {
@@ -113,48 +116,143 @@ static void led_init(void)
         s_led = NULL;
         return;
     }
-    LED_SEARCHING();
+    LED_NOTREADY();
 }
 
 /* ------------------------------------------------------------------ */
 /* policy                                                              */
 
-/* All three run on the NimBLE host task -- see ble_scanner.h. Nothing here
- * may block or touch flash. */
+/*
+ * Readiness is end-to-end, not per-subsystem.
+ *
+ * This device owes an answer for every scan, so "ready" means the scanner is
+ * attached AND the broker is reachable. A blue LED with the uplink down would
+ * promise something the device cannot deliver, in the same way a green flash
+ * for a scan queued offline did. The operator needs to know before pulling
+ * the trigger, not after.
+ *
+ * Written from the NimBLE host task and the esp-mqtt event task, read by
+ * both. Plain bools: a torn read costs one wrong LED update, which the next
+ * event corrects, and a mutex here would put two subsystems' callbacks in
+ * each other's way for no gain.
+ */
+static volatile bool s_scanner_up;
+static volatile bool s_uplink_up;
+/* Cleared by the next scan: a rejection has to survive being glanced away
+ * from, or the one event that must not be missed is the one that fades. */
+static volatile bool s_rejected;
+
+static void refresh_ready_led(void)
+{
+    if (s_rejected) {
+        return;   /* a latched rejection outranks readiness */
+    }
+    if (s_scanner_up && s_uplink_up) {
+        LED_READY();
+    } else {
+        LED_NOTREADY();
+    }
+}
 
 static void on_scan(const char *code, size_t len)
 {
+    /* A new scan clears the previous rejection: the operator has moved on to
+     * the next item, and a red left over from the last one would be read as a
+     * verdict on this one. */
+    if (s_rejected) {
+        s_rejected = false;
+        refresh_ready_led();
+    }
+
     /* Wake the radio before queueing, not after: the point is to have it
      * awake by the time a verdict comes back, and modem sleep otherwise
      * parks it until the next beacon. */
     netlink_boost();
 
-    /* The return value is the whole point. A full queue means this scan is
-     * gone, and an operator who sees the same green flash either way will
-     * walk away believing it was captured -- which is the one failure this
-     * project exists to prevent. Red says re-scan it. */
-    if (uplink_publish_scan(code, len)) {
+    /*
+     * Three outcomes, three colours, because this device owes an answer for
+     * every scan rather than merely recording it.
+     *
+     * Green is a promise that a verdict is coming. Flashing it for a scan
+     * queued with no link would be a lie the operator acts on: they carry on
+     * working while nothing they scan can be accepted or rejected. Amber says
+     * the scan is held but unanswered, which is the truth and is what should
+     * send someone to look at the network. Red says it is gone entirely.
+     */
+    switch (uplink_publish_scan(code, len)) {
+    case UPLINK_SENT:
         LED_SCAN();
-    } else {
-        ESP_LOGE(TAG, "SCAN LOST -- uplink queue full");
+        break;
+    case UPLINK_HELD:
+        ESP_LOGW(TAG, "scan held -- no uplink, no verdict until it returns");
+        LED_HELD();
+        break;
+    case UPLINK_DROPPED:
+        ESP_LOGE(TAG, "SCAN LOST -- rescan it");
         LED_LOST();
+        break;
     }
 }
 
 static void on_link_up(void)
 {
-    LED_LINKED();
+    s_scanner_up = true;
+    refresh_ready_led();
 }
 
 static void on_link_down(void)
 {
-    LED_SEARCHING();
+    s_scanner_up = false;
+    refresh_ready_led();
 }
 
-static const ble_scanner_callbacks_t s_callbacks = {
+static const ble_scanner_callbacks_t s_scanner_cb = {
     .on_scan = on_scan,
     .on_link_up = on_link_up,
     .on_link_down = on_link_down,
+};
+
+/*
+ * The verdict is the product. Everything else exists to carry it.
+ *
+ * Two tiers, deliberately: the scan already flashed green when it went out,
+ * which is the immediate "captured" cue an operator needs so they do not
+ * double-scan while waiting. This is the second tier -- the answer -- and it
+ * arrives 40 ms to 400 ms later depending on the network.
+ *
+ * Accept fades on its own; reject latches. A missed acceptance costs nothing.
+ * A missed rejection puts a bad item through, which is the failure the whole
+ * accept/reject loop exists to prevent.
+ */
+static void on_verdict(bool accepted, const char *reason, size_t reason_len)
+{
+    if (accepted) {
+        ESP_LOGI(TAG, "ACCEPTED");
+        LED_ACCEPTED();
+    } else {
+        ESP_LOGE(TAG, "REJECTED: %.*s", reason ? (int)reason_len : 1,
+                 reason ? reason : "-");
+        s_rejected = true;
+        LED_REJECTED();
+    }
+}
+
+static void on_uplink_up(void)
+{
+    s_uplink_up = true;
+    refresh_ready_led();
+}
+
+static void on_uplink_down(void)
+{
+    s_uplink_up = false;
+    refresh_ready_led();
+}
+
+static const uplink_callbacks_t s_uplink_cb = {
+    .on_verdict = on_verdict,
+    .on_up = on_uplink_up,
+    .on_down = on_uplink_down,
 };
 
 /*
@@ -198,11 +296,11 @@ void app_main(void)
     /* Order matters only here: netlink creates the default event loop that
      * uplink registers on, and uplink waits for an IP before connecting. */
     netlink_start();
-    uplink_start();
+    uplink_start(&s_uplink_cb);
 
     BaseType_t ok = xTaskCreate(heartbeat_task, "heartbeat", 3072, NULL, 1,
                                 NULL);
     ESP_ERROR_CHECK(ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 
-    ble_scanner_start(&s_callbacks);
+    ble_scanner_start(&s_scanner_cb);
 }

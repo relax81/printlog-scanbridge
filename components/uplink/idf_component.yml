@@ -1,0 +1,7 @@
+dependencies:
+  # esp-mqtt and cJSON both left core ESP-IDF in v6.0; components/mqtt and
+  # components/json hold only test_apps now, so both come from the registry.
+  # Declared here rather than in main/ so the dependency sits with the code
+  # that uses it.
+  espressif/mqtt: "*"
+  espressif/cjson: "*"

@@ -3,5 +3,5 @@
 idf_component_register(
     SRCS "uplink.c"
     INCLUDE_DIRS "include"
-    REQUIRES espressif__mqtt esp_event esp_netif nvs_flash esp_timer app_update
+    REQUIRES espressif__mqtt espressif__cjson esp_event esp_netif nvs_flash esp_timer app_update esp_system
 )

@@ -18,15 +18,46 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+/*
+ * Reported on the esp-mqtt event task. Do not block in them.
+ *
+ * on_verdict is the reason this device exists: the accept/reject answer for a
+ * scan. `reason` is the backend's explanation for a rejection and may be NULL.
+ * Neither pointer outlives the call.
+ *
+ * on_up / on_down exist because readiness is end-to-end. A bridge with a
+ * scanner attached and no broker cannot answer anything, and the operator
+ * needs to know that before scanning rather than after.
+ */
+typedef struct {
+    void (*on_verdict)(bool accepted, const char *reason, size_t reason_len);
+    void (*on_up)(void);
+    void (*on_down)(void);
+} uplink_callbacks_t;
+
 /* Starts the client and its publisher task. Returns immediately; the
  * connection is established in the background and retried forever. Safe to
  * call with no broker configured, in which case MQTT is left off. */
-void uplink_start(void);
+void uplink_start(const uplink_callbacks_t *cb);
+
+/*
+ * What happened to a scan handed over for publication.
+ *
+ * The distinction matters because this device is not a data logger. Every
+ * scan needs an answer, and an answer requires a link -- so a scan accepted
+ * while offline is not "captured", it is a scan whose verdict is not coming.
+ * Telling the operator otherwise is the failure mode, not losing the bytes.
+ */
+typedef enum {
+    UPLINK_SENT,      /* on its way; expect a verdict */
+    UPLINK_HELD,      /* queued, but there is no link -- no verdict yet */
+    UPLINK_DROPPED,   /* gone: queue full or no uplink configured */
+} uplink_result_t;
 
 /* Queue one scan for publication. Safe to call from the NimBLE host task --
- * it copies and returns, and never waits on the network. Returns false if the
- * queue is full, which is the caller's cue that scans are being lost. */
-bool uplink_publish_scan(const char *code, size_t len);
+ * it copies and returns, and never waits on the network. The return value is
+ * the caller's cue for what to tell the operator. */
+uplink_result_t uplink_publish_scan(const char *code, size_t len);
 
 
 /* One line of health for the heartbeat, e.g.

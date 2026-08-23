@@ -330,9 +330,13 @@ Onboard WS2812 on GPIO 48, **RGB**-ordered on this board (not the usual GRB).
 
 | Colour | Meaning |
 |---|---|
-| amber | scanning, scanner not found |
-| dim blue | connected, encrypted, subscribed, idle |
-| green flash | barcode received |
+| amber | **cannot answer** -- scanner or broker missing |
+| dim blue | ready: scanner attached and broker reachable |
+| green flash | scan sent, verdict expected |
+| amber flash | scan held, no link, no verdict coming |
+| red flash | scan lost -- rescan it |
+| bright green pulse | **accepted** |
+| solid red, latched | **rejected** -- clears on the next scan |
 
 Idle is dim blue rather than off on purpose: dark has to mean broken, or a dead
 board and a working idle one look identical.
@@ -396,16 +400,40 @@ A reboot therefore skips whatever was left in the current block — the counter
 visibly jumps 0 → 100 across a reset. **Gaps are fine; reuse is not.** One flash
 write per hundred scans.
 
-### The offline queue is not the real one yet
+### The queue is a jitter buffer, not a store
 
-Scans are queued in RAM (`CONFIG_SCANBRIDGE_MQTT_QUEUE_DEPTH`, 32 by default) and held
-until the broker is reachable. The publisher task waits rather than dropping, and
-a failed publish goes back to the *front* of the queue so ordering holds.
+This device is **not a data logger**. Every scan needs an accept/reject answer,
+and an answer needs a link -- so a scan captured while offline is not a scan
+saved, it is a scan whose verdict is not coming. The operator wanted to know
+*then*, standing at the item.
 
-This is **not** the durable queue the brief requires. It is lost on reset and on
-a flat battery. It exists so a WiFi blip does not cost scans, and so the wire
-format and the sequence numbering are settled before the flash-backed version
-gets written against them. The `storage` partition is already reserved for it.
+That premise decides the design:
+
+- Scans queue in RAM (`CONFIG_UPLINK_QUEUE_DEPTH`) to ride out a blip of a few
+  seconds, which is short enough that the operator is still there.
+- Anything held longer than `CONFIG_UPLINK_MAX_SCAN_AGE_S` (60 s) is
+  **dropped, not published**. A verdict for a scan from ten minutes ago cannot
+  be acted on by anyone, and the backend would process a stale event as
+  current -- worse than never receiving it. The MQTT message expiry is set to
+  match, so the broker drops a late one too.
+- There is **no flash-backed queue**, and there should not be. Durability
+  would preserve scans whose value expired while they sat there.
+
+The brief calls the offline queue "non-negotiable" on the grounds that losing
+scans is worse than the phone. That was written when capture was the goal.
+Once every scan needs an answer, a durable queue buys nothing the operator can
+use, and **the scanner's own 16 MB batch mode is the right tool** for a genuine
+outage -- it is designed for exactly that, and the brief already lists it as a
+fallback. It should be promoted to *the* answer.
+
+Two consequences worth noticing:
+
+- **The `storage` partition is free.** It was reserved for the flash queue, and
+  1 MB is enough to make dual OTA fit on 4 MB hardware -- which was one of the
+  arguments for the C5's 8 MB.
+- **Reboot-as-recovery becomes viable.** It was ruled out because restarting
+  would discard queued scans; those scans turn out not to be worth protecting,
+  so a watchdog *may* reboot to clear a wedged state.
 
 ### Nothing is authenticated
 

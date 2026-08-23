@@ -1,5 +1,2 @@
 dependencies:
   espressif/led_strip: "^3"
-  # esp-mqtt moved out of core ESP-IDF in v6.0; components/mqtt now holds only
-  # test_apps, so the client has to come from the registry.
-  espressif/mqtt: "*"
