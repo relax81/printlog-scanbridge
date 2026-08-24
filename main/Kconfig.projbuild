@@ -1,0 +1,91 @@
+menu "Status LED"
+
+config SCANBRIDGE_LED_GPIO
+    int "WS2812 data GPIO"
+    default 10
+    range 0 28
+    help
+        Data-in pin for the single WS2812 that carries link state and the
+        backend's verdict.
+
+        The bench ESP32-S3 devkit had a WS2812 soldered to GPIO48. The
+        production XIAO ESP32-C5 has no addressable LED at all -- only a
+        yellow user LED on GPIO27 and a charge indicator -- so the pixel is
+        external there, and GPIO48 does not exist on a part with 29 pins.
+
+        Default 10 is the D10 pad on the XIAO silkscreen. It is not a
+        strapping pin (2, 7, 25, 27, 28), not shared with SPI flash or PSRAM
+        (16-22), and not USB-JTAG (13, 14). It is the Arduino MOSI default,
+        which costs nothing here because this firmware does not use SPI.
+
+        Avoid GPIO2 despite it being Seeed's own LED-driver-board default: it
+        is a strapping pin, and a WS2812 pulling it at reset is a boot-mode
+        problem that presents as a dead board.
+
+choice SCANBRIDGE_LED_ORDER
+    prompt "WS2812 colour order"
+    default SCANBRIDGE_LED_ORDER_GRB
+    help
+        Byte order the pixel expects. Get this wrong and nothing fails --
+        the device simply lies about every colour, which matters here
+        because the verdict IS a colour.
+
+        GRB is what ordinary WS2812/WS2812B parts use and is the right
+        default for an external pixel. The S3 bench devkit was the unusual
+        one: its onboard pixel wanted RGB.
+
+        Diagnosing a mismatch: LED_READY() asks for dim blue. Under GRB-on-
+        an-RGB-part it renders green, and under RGB-on-a-GRB-part the green
+        scan flash renders red -- an accept that looks like a reject.
+
+config SCANBRIDGE_LED_ORDER_GRB
+    bool "GRB (ordinary WS2812/WS2812B)"
+
+config SCANBRIDGE_LED_ORDER_RGB
+    bool "RGB (the S3 bench devkit)"
+
+endchoice
+
+endmenu
+
+menu "WiFi lamp (onboard LED)"
+
+config SCANBRIDGE_WIFI_LAMP
+    bool "Drive the onboard LED as a WiFi indicator"
+    default y
+    help
+        The WS2812 answers "can this device answer a scan?" -- one amber for
+        three unrelated failures. This lamp answers the one question the
+        WS2812 could never separate: is the network up?
+
+        It matters most on a bare board. The C5 has no addressable LED, so
+        until a pixel is wired to D10 the entire colour vocabulary renders to
+        nobody, and the device has no way to report anything at all.
+
+config SCANBRIDGE_WIFI_LAMP_GPIO
+    int "Onboard LED GPIO"
+    depends on SCANBRIDGE_WIFI_LAMP
+    default 27
+    range 0 28
+    help
+        GPIO27 is the XIAO ESP32-C5's yellow user LED.
+
+        It is a strapping pin, which sounds alarming and is not: on the C5 the
+        boot-mode strap is GPIO28 (the BOOT button), and GPIO27 is only
+        sampled at reset for an unrelated function. Driving it as an output
+        after boot does not affect entering download mode.
+
+config SCANBRIDGE_WIFI_LAMP_ACTIVE_LOW
+    bool "Onboard LED is active low"
+    depends on SCANBRIDGE_WIFI_LAMP
+    default y
+    help
+        XIAO boards wire the user LED between 3V3 and the pin, so a low level
+        lights it. If the lamp reads inverted -- solid while WiFi is down and
+        blinking once it is up -- this is the setting to flip.
+
+        Unverified on the C5 specifically. It is a config option rather than a
+        constant precisely because it is the kind of thing that is easier to
+        flip than to look up.
+
+endmenu

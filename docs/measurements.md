@@ -22,6 +22,44 @@ feedback model load-bearing rather than a nicety: feedback that is sometimes
 50 ms and sometimes 380 ms reads as broken even when every single response is
 inside budget.
 
+### The C5 on 5 GHz is not meaningfully faster
+
+Same loop, same broker, same backend, on the XIAO ESP32-C5 associated to a
+5 GHz SSID (channel 153, -42 dBm, `drops=0 roams=0`), over 25 scans:
+
+| | mean | n | band |
+|---|---|---|---|
+| ESP32-S3 | 179 ms | 50 | 2.4 GHz |
+| **XIAO ESP32-C5** | **161 ms** | **25** | **5 GHz** |
+
+161 ms is a 10% improvement on the mean, and it is *exactly* the S3's p50. For
+a part with a faster core, a newer radio and an uncontended band, that is
+close to nothing.
+
+It also flatters the C5 twice over. The 25 scans were a burst -- seq 933-957
+inside 11 seconds, about 2.3/s -- so `netlink_boost()` kept the radio awake
+across nearly the whole run, which is the C5's best case rather than a typical
+one. And 25 samples against 50 is a thin comparison for a distribution whose
+whole character is its spread.
+
+**This is the first real evidence on Phase 0 question 6**, and it points the
+way the pessimistic reading did: the C5's advantage for *this* workload is
+small even with 5 GHz actually in hand, which is what the coexistence argument
+predicted. One RF front end still time-shares between WiFi and BLE regardless
+of band, and ~178 of the S3's 179 ms was never in-band interference to begin
+with -- it was the device's own network path. A quieter band does not shorten
+that path.
+
+Not yet closed, because this is a mean and *the variance is the finding*. The
+device reports a running average and nothing else, so p50/p90/max on the C5 are
+unmeasured. Adding min/max to the health payload is the next step.
+
+**Method note.** Taken over MQTT, not the console: `scanbridge/<id>/health`
+carries `verdicts` and `verdict_avg_ms` every 20 s. The console on this board
+does not work (see the C5 notes in the README), which is what prompted putting
+health on the network in the first place -- and is a good argument for having
+done it.
+
 **It is not the transport and not the broker.** Measured separately, the broker
 forwards in **0.6 ms** and the entire backend leg is **1.4 ms**. So ~178 of
 those 179 ms are the ESP32's own network path and its share of the radio, which

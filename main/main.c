@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -44,8 +45,17 @@ static const char *TAG = "scanbridge";
  * Idle is a dim blue rather than off, deliberately: dark has to mean broken,
  * or a dead board and a working idle one look identical.
  */
-#define LED_GPIO      48
+/* GPIO and colour order are configurable: the bench S3 devkit had an onboard
+ * WS2812 on GPIO48 in RGB order, the production C5 has no addressable LED at
+ * all and drives an external one. See main/Kconfig.projbuild. */
+#define LED_GPIO      CONFIG_SCANBRIDGE_LED_GPIO
 #define LED_PULSE_US  120000
+
+#if CONFIG_SCANBRIDGE_LED_ORDER_RGB
+#define LED_COLOR_FMT LED_STRIP_COLOR_COMPONENT_FMT_RGB
+#else
+#define LED_COLOR_FMT LED_STRIP_COLOR_COMPONENT_FMT_GRB
+#endif
 
 static led_strip_handle_t s_led;
 static esp_timer_handle_t s_led_off_timer;
@@ -101,11 +111,15 @@ static void led_init(void)
         .strip_gpio_num = LED_GPIO,
         .max_leds = 1,
         .led_model = LED_MODEL_WS2812,
-        .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_RGB,
+        .color_component_format = LED_COLOR_FMT,
     };
     led_strip_rmt_config_t rmt = { .resolution_hz = 10 * 1000 * 1000 };
     if (led_strip_new_rmt_device(&cfg, &rmt, &s_led) != ESP_OK) {
-        ESP_LOGW(TAG, "LED init failed (continuing without)");
+        /* Loud, not incidental: with no pixel the device is dark, and dark is
+         * supposed to mean broken. A silent success here would make a
+         * miswired LED indistinguishable from a dead board. */
+        ESP_LOGE(TAG, "LED init failed on GPIO%d -- running DARK, all visual "
+                      "feedback is gone", LED_GPIO);
         s_led = NULL;
         return;
     }
@@ -201,6 +215,83 @@ static void feedback_show(const uplink_feedback_t *fb)
     s_latched = (fb->sustain_ms == 0);
     fb_step(NULL);
 }
+
+/* ------------------------------------------------------------------ */
+/* WiFi lamp                                                           */
+/*
+ * The onboard LED, answering one question: is the network up?
+ *
+ * The WS2812 above cannot answer it. Its amber means "cannot answer a scan",
+ * which covers a missing scanner, a WiFi station that never associated, and a
+ * broker that is not there -- three failures, three different people to go and
+ * find, one colour. Splitting them across more colours would grow the
+ * operator's vocabulary to carry information only a technician wants.
+ *
+ * So it goes on a second lamp instead, where it costs the operator nothing.
+ * That also makes it the only indicator a bare C5 has: with no pixel wired to
+ * D10 the whole colour vocabulary renders to nobody.
+ *
+ * Off is deliberately not a WiFi state. A board with WiFi down and a board
+ * that is not running must not look alike -- the same reason idle is dim blue
+ * rather than off -- so "down" blinks and off means dead.
+ */
+#if CONFIG_SCANBRIDGE_WIFI_LAMP
+
+#define LAMP_GPIO       CONFIG_SCANBRIDGE_WIFI_LAMP_GPIO
+#define LAMP_PERIOD_MS  500
+
+static esp_timer_handle_t s_lamp_timer;
+static bool s_lamp_lit;
+
+static void lamp_write(bool lit)
+{
+#if CONFIG_SCANBRIDGE_WIFI_LAMP_ACTIVE_LOW
+    gpio_set_level(LAMP_GPIO, lit ? 0 : 1);
+#else
+    gpio_set_level(LAMP_GPIO, lit ? 1 : 0);
+#endif
+}
+
+/* Polled rather than event-driven: the lamp has to blink anyway, so it needs
+ * a periodic tick regardless, and one that reads the current state cannot
+ * drift out of sync with it the way a missed event would. */
+static void lamp_tick(void *arg)
+{
+    (void)arg;
+    s_lamp_lit = netlink_is_up() ? true : !s_lamp_lit;
+    lamp_write(s_lamp_lit);
+}
+
+static void wifi_lamp_init(void)
+{
+    const gpio_config_t io = {
+        .pin_bit_mask = 1ULL << LAMP_GPIO,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    if (gpio_config(&io) != ESP_OK) {
+        ESP_LOGE(TAG, "WiFi lamp init failed on GPIO%d", LAMP_GPIO);
+        return;
+    }
+    /* Lit immediately, before the first tick: the lamp coming on at all is
+     * the earliest proof the firmware reached app_main, which on a board with
+     * no pixel wired is the only proof available. */
+    s_lamp_lit = true;
+    lamp_write(true);
+
+    const esp_timer_create_args_t args = {
+        .callback = lamp_tick, .name = "wifi_lamp",
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&args, &s_lamp_timer));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(s_lamp_timer,
+                                             LAMP_PERIOD_MS * 1000));
+}
+
+#else  /* !CONFIG_SCANBRIDGE_WIFI_LAMP */
+static void wifi_lamp_init(void) { }
+#endif
 
 /* ------------------------------------------------------------------ */
 /* policy                                                              */
@@ -353,6 +444,9 @@ static void heartbeat_task(void *arg)
         netlink_status(net, sizeof(net));
         uplink_status(up, sizeof(up));
         ESP_LOGI(TAG, "alive: %s | %s | %s", ble, net, up);
+        /* Same sample, over the network. The log line is only visible with a
+         * cable attached, and this device is meant to run without one. */
+        uplink_publish_health(ble, net);
     }
 }
 
@@ -367,6 +461,7 @@ void app_main(void)
     ESP_ERROR_CHECK(err);
 
     led_init();
+    wifi_lamp_init();
 
     /* Created here rather than in led_init(): its callback is the feedback
      * state machine, which is defined further down and needs the LED

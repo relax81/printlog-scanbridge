@@ -57,6 +57,7 @@ static char                  s_topic_scan[TOPIC_MAX];
 static char                  s_topic_status[TOPIC_MAX];
 static char                  s_topic_config[TOPIC_MAX];
 static char                  s_topic_verdict[TOPIC_MAX];
+static char                  s_topic_health[TOPIC_MAX];
 
 static esp_mqtt_client_handle_t s_client;
 static QueueHandle_t         s_queue;
@@ -121,6 +122,7 @@ static void make_identity(void)
     snprintf(s_topic_status, sizeof(s_topic_status), "scanbridge/%s/status", s_id);
     snprintf(s_topic_config, sizeof(s_topic_config), "scanbridge/%s/config", s_id);
     snprintf(s_topic_verdict, sizeof(s_topic_verdict), "scanbridge/%s/verdict", s_id);
+    snprintf(s_topic_health,  sizeof(s_topic_health),  "scanbridge/%s/health",  s_id);
 }
 
 static void reserve_seq_block(void)
@@ -795,6 +797,39 @@ uplink_result_t uplink_publish_scan(const char *code, size_t len)
     return s_up ? UPLINK_SENT : UPLINK_HELD;
 }
 
+
+void uplink_publish_health(const char *ble, const char *net)
+{
+    if (!s_enabled || !s_up) {
+        return;   /* nothing to publish it over; the next sample will do */
+    }
+
+    /* Static, not on the stack: the only caller is the heartbeat task, which
+     * runs at priority 1 with the tightest budget of anything here (measured
+     * 1532 bytes free of 3072) and already carries three status buffers. */
+    static char mqtt[96];
+    static char buf[416];
+
+    uplink_status(mqtt, sizeof(mqtt));
+
+    uint32_t avg = s_verdicts ? s_verdict_ms_total / s_verdicts : 0;
+
+    /* The three status strings are built by our own snprintf from integers and
+     * fixed words -- no quotes or backslashes can appear in them -- so they go
+     * in unescaped. If a component ever starts formatting arbitrary text into
+     * one, it needs json_escape() above. */
+    int n = snprintf(buf, sizeof(buf),
+                     "{\"id\":\"%s\",\"uptime_ms\":%llu,"
+                     "\"ble\":\"%s\",\"wifi\":\"%s\",\"mqtt\":\"%s\","
+                     "\"verdicts\":%" PRIu32 ",\"verdict_avg_ms\":%" PRIu32 "}",
+                     s_id, (unsigned long long)(esp_timer_get_time() / 1000),
+                     ble ? ble : "", net ? net : "", mqtt, s_verdicts, avg);
+    if (n <= 0 || (size_t)n >= sizeof(buf)) {
+        return;   /* truncated JSON is worse than no sample */
+    }
+
+    esp_mqtt_client_publish(s_client, s_topic_health, buf, n, 0, 0);
+}
 
 void uplink_status(char *out, size_t len)
 {

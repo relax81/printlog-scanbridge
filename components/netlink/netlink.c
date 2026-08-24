@@ -12,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs.h"
+#include "soc/soc_caps.h"
 
 static const char *TAG = "scanbridge.wifi";
 
@@ -576,6 +577,31 @@ void netlink_start(void)
 
     ESP_ERROR_CHECK(esp_wifi_start());
 
+#if SOC_WIFI_SUPPORT_5G
+    /*
+     * Name the band instead of inheriting a default.
+     *
+     * Everything above was written on an ESP32-S3, whose radio has exactly one
+     * band, so nothing here ever had to say which. On the dual-band C5 that
+     * silence becomes whatever the driver happens to default to -- and a
+     * station scanning only 2.4 GHz cannot see a 5 GHz-only SSID at all. It
+     * does not fail to join it. It never finds it, which reports as
+     * "wifi=down fails=0": indistinguishable from an AP that is switched off,
+     * and the reason this took a while to spot.
+     *
+     * AUTO rather than 5G_ONLY, even for a 5 GHz SSID. The AP steers clients
+     * between bands -- that is what the re-knock above exists to absorb -- and
+     * a station pinned to one band turns an ordinary steer into a disconnect.
+     */
+    esp_err_t berr = esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO);
+    if (berr != ESP_OK) {
+        ESP_LOGW(TAG, "band mode AUTO rejected (%s): 5 GHz APs will be "
+                      "invisible, not merely unreachable", esp_err_to_name(berr));
+    } else {
+        ESP_LOGI(TAG, "band mode: 2.4 GHz + 5 GHz");
+    }
+#endif
+
 #if CONFIG_NETLINK_PS_NONE
     ESP_LOGW(TAG, "power save off: lowest latency, highest current");
     set_ps(WIFI_PS_NONE);
@@ -603,6 +629,11 @@ void netlink_start(void)
     xTaskNotify(s_join_task, 1, eSetValueWithOverwrite);
 }
 
+
+bool netlink_is_up(void)
+{
+    return s_enabled && s_up;
+}
 
 void netlink_status(char *out, size_t len)
 {

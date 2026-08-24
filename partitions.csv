@@ -1,11 +1,19 @@
-# 4 MB bench board. The default single-app table gives the app 1 MB, and the
-# BLE stack plus WiFi already needs ~1 MB, so it overflows the moment MQTT
-# lands. NVS keeps the stock offset and size deliberately: moving it would
-# wipe the scanner bond on every repartition.
+# The default single-app table gives the app 1 MB, and the BLE stack plus WiFi
+# already needs ~1 MB, so it overflows the moment MQTT lands. NVS keeps the
+# stock offset and size deliberately: moving it would wipe the scanner bond on
+# every repartition.
 #
-# No OTA slots here. Dual OTA plus a flash-backed queue does not fit on 4 MB
-# alongside both radios -- that is the brief's flash-budget risk, and it is
-# why the production target needs the C5's 8 MB.
+# This layout was sized for the 4 MB bench board and is unchanged on the 8 MB
+# C5, so roughly 4 MB past 0x400000 is currently unallocated. That is
+# deliberate: a retarget should not silently redesign the flash map, and an
+# unallocated tail can be claimed later, whereas shrinking a spiffs partition
+# to make room wipes it.
+#
+# Still no OTA slots. The constraint that ruled them out was 4 MB, and that
+# constraint is gone -- dual OTA plus a flash-backed queue now fits. Adding
+# them means replacing "factory" with otadata + ota_0 + ota_1, which changes
+# how the device is flashed and recovered, so it is a decision to take on
+# purpose rather than a side effect of moving boards.
 #
 # Name,     Type, SubType,  Offset,   Size
 nvs,        data, nvs,      0x9000,   0x6000

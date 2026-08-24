@@ -49,6 +49,40 @@ approval nor a clean rejection: "the backend said no" and "we could not read
 what the backend said" are different problems and the operator needs to tell
 them apart.
 
+## WiFi went on a second lamp, not a fourth colour
+
+Amber means "cannot answer a scan". It covers three unrelated failures: no
+scanner, a station that never associated, and a broker that is not there.
+Three different people go and fix those, and the LED could not tell them
+apart.
+
+The obvious fix is more colours. It was rejected: the operator's vocabulary is
+the expensive part, not the pixel. Someone standing at a bench needs to know
+whether to pull the trigger, and growing that from two colours to four to carry
+information only a technician acts on makes the common case worse to serve the
+rare one. It also spends hues the backend owns -- the verdict palette is
+deliberately unconstrained, and every colour the firmware claims is one a
+backend can no longer mean something else by.
+
+So the split went onto a second lamp instead, where it costs the operator
+nothing: the board's own LED, off for dead, blinking for WiFi down, solid for
+up.
+
+Two things fell out of it that were not the reason for doing it.
+
+The first is that it made the C5 usable before any soldering. That board has
+no addressable LED -- a yellow user LED and a charge indicator -- so a bare one
+with nothing wired to D10 renders the entire colour vocabulary to nobody. The
+firmware was running dark and indistinguishable from not running at all, which
+is precisely the confusion *Idle is dim blue* exists to prevent, arriving from
+a direction that decision did not anticipate: not a colour choice, but a board
+that cannot show colours.
+
+The second is that off had to stop being a WiFi state. The obvious mapping is
+off/blink/solid for down/joining/up, and it is wrong here for the same reason
+dark idle is wrong -- it makes a disconnected board and a dead one identical.
+So down blinks, and off is reserved.
+
 ## The device answers whoever replies first
 
 There is no notion of an authorised backend. Anything that can reach the broker
@@ -360,6 +394,13 @@ scans-and-connects. Verified repeatedly, including unattended recovery.
 flash and 8 MB PSRAM, so the brief's "dual OTA plus queue is tight on 4 MB"
 risk does not apply. CPU is 240 MHz, not 160.
 
+**6. 5 GHz floor coverage — first evidence in, and it favours the pessimistic
+reading.** Measured on the C5 associated to 5 GHz: a 161 ms mean verdict round
+trip against the S3's 179 ms on 2.4 GHz — a 10% improvement that is exactly the
+S3's p50, from a burst that flattered the C5. See *The C5 on 5 GHz is not
+meaningfully faster* in `measurements.md`. Not closed: that is a mean, and the
+variance is the finding. The original reasoning, unchanged:
+
 **6. 5 GHz floor coverage — still open, and now load-bearing.** The C5 has a
 single RF front end; Wi-Fi, BLE and 802.15.4 time-share it regardless of band.
 With both connected the documented split is 50/50 over a coexistence period of
@@ -380,10 +421,16 @@ something the bench does not. Locate it *before* scanning `%%SpecCodeAC`.
 - **ECDSA Secure Boot V2 is broken on the C5** (ROM-level, no software fix, needs
   new silicon). Use **RSA** Secure Boot V2 instead. OTA signature verification at
   the application layer is unaffected.
-- **Check the C5 silicon revision on arrival** (`esptool chip_id`). HUK-576
-  leaves the hardware-unique key unavailable through rev v1.0 with no
-  workaround, which blocks key-manager-derived flash encryption — directly
-  relevant to persisting a device credential in NVS. Fixed in v1.2.
+- **The C5 arrived at rev v1.0, so HUK-576 applies.** This list asked for the
+  revision to be checked on arrival; it was, and the answer is the bad one.
+  `esptool` reports ESP32-C5 revision v1.0, 8 MB flash, MAC
+  `38:44:be:1f:46:88`. HUK-576 leaves the hardware-unique key unavailable
+  through rev v1.0 with no workaround, and it is fixed only in v1.2 silicon.
+  That blocks key-manager-derived flash encryption, which is exactly how the
+  device-scoped credential in NVS — see *Nothing is authenticated* — would have
+  been protected by a key the firmware never sees. Three ways out, none free:
+  source v1.2 parts, use a flash-encryption key that is not HUK-derived, or
+  keep the credential off the device. Decide before Phase 3, not during.
 - **`esp_coex_preference_set()` is deprecated, and its replacement does not
   cover this case.** The public status bits in `esp_coexist.h` are BLE-mesh
   (`ESP_COEX_BLE_ST_MESH_*`) and A2DP only — there is no bit meaning "I have a

@@ -7,8 +7,9 @@ verdict reaches the operator without a phone in the middle.
 It is not a data logger. Every scan owes an answer, and that premise shapes the
 whole design — see [docs/decisions.md](docs/decisions.md).
 
-Bench target is an **ESP32-S3**; the production target is a XIAO ESP32-C5 and
-the code is target-agnostic.
+Target is a **XIAO ESP32-C5**. Phases 1-2 were developed on an ESP32-S3 bench
+board and the BLE central code carried over unchanged; the differences that did
+matter were all board-level, not chip-level, and are noted where they bite.
 
 **Probably works with rebrands of the same scanner.** The SA1100 is one badge on
 a widely-relabelled OEM design, and the `%%SpecCode` configuration dialect is
@@ -99,7 +100,10 @@ it stalls the radio scheduler with them.
 
 ## Status LED
 
-Onboard WS2812 on GPIO 48, **RGB**-ordered on this board (not the usual GRB).
+A single WS2812, pin and colour order set by `idf.py menuconfig` -> *Status
+LED*. On the production XIAO ESP32-C5 it is external, defaulting to GPIO10
+(the **D10** pad) in the ordinary **GRB** order. The S3 bench devkit had one
+onboard on GPIO48, and was the oddity: it wanted **RGB**.
 
 **What the firmware decides** — link state, and the immediate cue that a scan
 went out. None of it waits on the network:
@@ -121,6 +125,28 @@ choose differently without the device changing.
 Idle is dim blue rather than off on purpose: dark has to mean broken, or a dead
 board and a working idle one look identical.
 
+### The WiFi lamp
+
+The pixel above says whether the device can answer a scan. It cannot say
+*why not*: one amber covers a missing scanner, a station that never
+associated, and an unreachable broker.
+
+So WiFi goes on a second lamp -- the board's own LED, no wiring -- where it
+costs the operator no extra vocabulary:
+
+| Onboard LED | Meaning |
+|---|---|
+| off | firmware not running |
+| slow blink | WiFi down: joining, retrying, or no SSID configured |
+| solid | WiFi up, station has an IP |
+
+Off is not a WiFi state, for the same reason idle is not dark.
+
+This matters most on a bare board. The XIAO ESP32-C5 has **no addressable LED**
+-- a yellow user LED on GPIO27 and a charge indicator, nothing more -- so until
+a WS2812 is wired to D10 the entire colour vocabulary above renders to nobody,
+and this lamp is the only thing the device can say.
+
 ## Topics
 
 The device names itself from its MAC — `scanbridge-a1b2c3` — and owns three
@@ -131,10 +157,31 @@ topics:
 | `scanbridge/<id>/scan` | uplink | 1 | no |
 | `scanbridge/<id>/status` | uplink | 1 | **yes** (also the last will) |
 | `scanbridge/<id>/verdict` | downlink | 1 | no |
+| `scanbridge/<id>/health` | uplink | 0 | no |
 
 ```json
 {"seq":100,"id":"scanbridge-a1b2c3","code":"123123","uptime_ms":11840}
 ```
+
+### Health is on the network, not the console
+
+Every 20 s the device publishes the same line its heartbeat logs:
+
+```json
+{"id":"scanbridge-a1b2c3","uptime_ms":860843,
+ "ble":"ble=up itvl=20.00ms scans=33",
+ "wifi":"wifi=up rssi=-43 ch=153 drops=0 roams=0",
+ "mqtt":"mqtt=up sent=33 queued=0 verdicts=25 avg=161ms",
+ "verdicts":25,"verdict_avg_ms":161}
+```
+
+QoS 0 and **not** retained, unlike `status`. Presence is a fact worth keeping
+for a late subscriber; health is true for twenty seconds, and a retained copy
+would go on asserting a round trip measured hours ago.
+
+This exists because the heartbeat used to be a log line only, which is a
+console-shaped assumption in a device meant to run with nothing plugged into
+it. The verdict round trip is measured here.
 
 ### The verdict is an LED command
 
@@ -232,6 +279,40 @@ alongside both radios — that is the brief's flash-budget risk, arriving early,
 and it is the concrete reason the production target needs the C5's 8 MB.
 
 ## Serial notes
+
+### On the C5, `--after hard-reset` does not leave download mode
+
+The USB-Serial/JTAG peripheral can only trigger a **core** reset, and a core
+reset does not re-sample the boot strapping pin. So once the board has been put
+into download mode by holding BOOT, GPIO28 stays *sampled* low even after the
+button is physically released, and every `Hard resetting via RTS pin...` puts
+it straight back into download mode. The board then looks dead: no console, no
+firmware, and `esptool` refusing to connect by any route except `--before
+no-reset`.
+
+Use **`--after watchdog-reset`**, which does re-sample the straps:
+
+```sh
+esptool --port /dev/ttyACM0 --chip esp32c5 \
+    --before no-reset --after watchdog-reset \
+    write-flash --flash-size 8MB \
+    0x2000 build/bootloader/bootloader.bin \
+    0x8000 build/partition_table/partition-table.bin \
+    0x10000 build/scanbridge.bin
+```
+
+`idf.py flash` uses neither flag, so it cannot be used on this board as it
+stands.
+
+**The console does not work on this board at all**, separately and still
+unexplained: the app never drives USB-Serial/JTAG in either direction, while
+the peripheral stays enumerated and download mode keeps working. Host writes
+time out, so `esptool` cannot enter download mode on its own and every flash
+needs a manual BOOT+RESET. `USJ_ENABLE_USB_SERIAL_JTAG=y` and `PM_ENABLE`
+unset, so the two documented causes are both ruled out. This is why health
+moved onto MQTT.
+
+### The S3's native USB
 
 The S3's native USB (`/dev/ttyACM0`) has three habits worth knowing:
 

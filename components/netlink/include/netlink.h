@@ -41,6 +41,20 @@ void netlink_start(void);
  */
 void netlink_boost(void);
 
+/*
+ * True once the station has an IP, false while joining, retrying, or disabled.
+ *
+ * netlink_status() has carried this since the beginning, but only as text for
+ * the heartbeat log -- which is useless to anyone standing in front of the
+ * device, and useless to everyone when the console is unreachable. The WiFi
+ * lamp needs the same fact as a bool.
+ *
+ * Read from the esp_timer task; written from the WiFi and IP event handlers.
+ * Plain bool, for the same reason main.c's readiness flags are: a torn read
+ * costs one wrong blink, which the next tick corrects.
+ */
+bool netlink_is_up(void);
+
 /* One line of health for the heartbeat, e.g.
  *   "wifi=up rssi=-52 ch=11 drops=0"
  * Always writes something, including when WiFi is disabled or still joining. */

@@ -1,6 +1,10 @@
-# Bench PoC target. Production is the XIAO ESP32-C5; the BLE central code
-# is identical there, so develop here and retarget later.
-CONFIG_IDF_TARGET="esp32s3"
+# Production target: XIAO ESP32-C5 (RISC-V, single core + LP core, 8 MB flash,
+# 8 MB PSRAM, dual-band WiFi 6). Phase 1-2 were developed on an ESP32-S3 bench
+# board and the BLE central code carried over unchanged, as expected.
+#
+# Retargeting is not an edit to this line alone -- the arch changes from Xtensa
+# to RISC-V, so sdkconfig must be regenerated: idf.py set-target esp32c5.
+CONFIG_IDF_TARGET="esp32c5"
 
 # BLE via the NimBLE host, central role only.
 CONFIG_BT_ENABLED=y
@@ -22,7 +26,8 @@ CONFIG_BT_NIMBLE_NVS_PERSIST=y
 # notification. Ask for more than that and let the peripheral cap it.
 CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=256
 
-# Board is on the S3's native USB (USB-Serial/JTAG, /dev/ttyACM0).
+# Both boards enumerate on native USB (USB-Serial/JTAG, /dev/ttyACM0), so this
+# is one of the few settings the retarget did not touch.
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
 # WiFi station. Credentials are deliberately empty here so this file stays
@@ -37,8 +42,10 @@ CONFIG_NETLINK_BOOST_MS=4000
 CONFIG_NETLINK_ROAM_RSSI=-70
 
 # The default flash size is 2 MB, which silently truncates the partition table
-# on a 4 MB board -- the failure is a bare "code=2" from gen_esp32part.py.
-CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+# -- the failure is a bare "code=2" from gen_esp32part.py with no message.
+# The C5 carries 8 MB, verified on the part itself with esptool flash-id and
+# not just from the datasheet.
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
 
 # Custom partition table: the stock 1 MB app partition does not fit BLE + WiFi.
 CONFIG_PARTITION_TABLE_CUSTOM=y
@@ -67,9 +74,13 @@ CONFIG_UPLINK_MAX_SCAN_AGE_S=60
 # connection event every 20 ms and a trickle of MQTT leaves both cores nearly
 # idle. That guidance is for throughput cases like A2DP streaming.
 #
-# Left on core 0 deliberately, so the bench keeps behaving like the
-# single-core C5 rather than flattering it.
-CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0=y
+# That decision expired with the retarget. The C5 is single core, so
+# ESP_WIFI_TASK_CORE_ID is "depends on !FREERTOS_UNICORE" and the option no
+# longer exists -- setting it here would only earn an unknown-symbol warning.
+# The measurement is kept because it is the reason nobody needs to revisit
+# this, and because the bench was deliberately run core-pinned to behave like
+# the C5 rather than flatter it. It did.
+# CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0=y  -- unicore target, no such option
 
 # MQTT 5: needed for will delay, session expiry, and request/response.
 CONFIG_MQTT_PROTOCOL_5=y
@@ -88,3 +99,9 @@ CONFIG_MQTT_PROTOCOL_5=y
 #   wifi_join    2516 / 4096   61%
 
 CONFIG_UPLINK_CONNECT_TIMEOUT_S=30
+
+# Status LED. GPIO48 was the S3 devkit's onboard pixel; the C5 has no
+# addressable LED, so this is an external WS2812 on the XIAO's D10 pad.
+# Ordinary WS2812B parts are GRB -- the S3's onboard pixel was the odd one.
+CONFIG_SCANBRIDGE_LED_GPIO=10
+CONFIG_SCANBRIDGE_LED_ORDER_GRB=y

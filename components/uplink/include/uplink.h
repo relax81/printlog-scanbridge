@@ -81,3 +81,23 @@ uplink_result_t uplink_publish_scan(const char *code, size_t len);
 /* One line of health for the heartbeat, e.g.
  *   "mqtt=up sent=12 queued=0" */
 void uplink_status(char *out, size_t len);
+
+/*
+ * Publish one health sample to scanbridge/<id>/health.
+ *
+ * The heartbeat carries the only copy of several numbers that matter -- the
+ * verdict round trip among them -- and until now it existed solely as a log
+ * line. That is a console-shaped assumption in a device designed to live on a
+ * floor with nothing plugged into it, and it stopped being theoretical the
+ * first time the console went quiet with the device otherwise healthy.
+ *
+ * QoS 0 and NOT retained, deliberately. status/ is the presence topic and is
+ * retained precisely so a late subscriber learns the device exists; health is
+ * the opposite kind of fact -- true for twenty seconds -- and a retained copy
+ * of it would keep asserting a round trip measured hours ago. A dropped
+ * sample costs nothing because another is along shortly.
+ *
+ * Caller supplies the other components' status lines, because uplink does not
+ * know about them and should not start now.
+ */
+void uplink_publish_health(const char *ble, const char *net);
