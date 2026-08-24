@@ -280,37 +280,56 @@ and it is the concrete reason the production target needs the C5's 8 MB.
 
 ## Serial notes
 
-### On the C5, `--after hard-reset` does not leave download mode
+### Flashing the C5, and why the console goes quiet
 
-The USB-Serial/JTAG peripheral can only trigger a **core** reset, and a core
-reset does not re-sample the boot strapping pin. So once the board has been put
-into download mode by holding BOOT, GPIO28 stays *sampled* low even after the
-button is physically released, and every `Hard resetting via RTS pin...` puts
-it straight back into download mode. The board then looks dead: no console, no
-firmware, and `esptool` refusing to connect by any route except `--before
-no-reset`.
+Two separate USB-Serial/JTAG problems bite here. Both are the peripheral's,
+not this firmware's, and the workflow below exists to route around them.
 
-Use **`--after watchdog-reset`**, which does re-sample the straps:
+**A core reset does not re-sample the boot straps.** The USB-Serial/JTAG
+peripheral can only trigger a core reset, so once the board is in download
+mode, GPIO28 stays *sampled* low even after BOOT is physically released, and
+every `Hard resetting via RTS pin...` drops it straight back into download
+mode. `--after watchdog-reset` does re-sample them; `idf.py flash` uses
+neither flag and so cannot be used on this board as it stands.
+
+**A reset issued *through* the USJ can kill the peripheral.** This is
+[esp-idf#18996](https://github.com/espressif/esp-idf/issues/18996), reported
+on the S3 and reproduced here on a C5 rev v1.0 with IDF v6.0.2. The
+peripheral dies at the bootloader-to-application handoff: the application
+boots and runs perfectly -- WiFi associates, MQTT connects, scans publish --
+while the console is dead in both directions and the device stays enumerated.
+Host writes time out, so `esptool` cannot even get back in. Only a physical
+EN reset recovers it.
+
+It is not intermittent here the way it is for the reporter. `--after
+watchdog-reset` wedged the console on every boot; `--before default-reset`
+against a *running* application is worse still, stopping the application and
+wedging the peripheral without reaching download mode, which needs a
+BOOT+RESET to undo. A physical RESET has never once failed.
+
+So: reset the board by hand, and never ask esptool to do it.
 
 ```sh
+# 1. hold BOOT, tap RESET, release BOOT   -- enters download mode
+# 2. flash, and do not let esptool reset anything afterwards
 esptool --port /dev/ttyACM0 --chip esp32c5 \
-    --before no-reset --after watchdog-reset \
+    --before no-reset --after no-reset \
     write-flash --flash-size 8MB \
     0x2000 build/bootloader/bootloader.bin \
     0x8000 build/partition_table/partition-table.bin \
     0x10000 build/scanbridge.bin
+# 3. tap RESET                            -- runs the app, console alive
 ```
 
-`idf.py flash` uses neither flag, so it cannot be used on this board as it
-stands.
+`--after watchdog-reset` saves the third step and costs the console. That is
+a fair trade when flashing a device that reports over MQTT anyway, and a bad
+one when debugging.
 
-**The console does not work on this board at all**, separately and still
-unexplained: the app never drives USB-Serial/JTAG in either direction, while
-the peripheral stays enumerated and download mode keeps working. Host writes
-time out, so `esptool` cannot enter download mode on its own and every flash
-needs a manual BOOT+RESET. `USJ_ENABLE_USB_SERIAL_JTAG=y` and `PM_ENABLE`
-unset, so the two documented causes are both ruled out. This is why health
-moved onto MQTT.
+The reporter also has a software workaround -- a watchdog task that notices
+stalled TX delivery and re-attaches the peripheral, recovering in about six
+seconds without anyone touching the board. Not implemented here. Worth it if
+the console ever becomes load-bearing again; health moved onto MQTT partly
+so that it would not.
 
 ### The S3's native USB
 

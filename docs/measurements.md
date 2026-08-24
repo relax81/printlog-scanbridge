@@ -55,10 +55,12 @@ device reports a running average and nothing else, so p50/p90/max on the C5 are
 unmeasured. Adding min/max to the health payload is the next step.
 
 **Method note.** Taken over MQTT, not the console: `scanbridge/<id>/health`
-carries `verdicts` and `verdict_avg_ms` every 20 s. The console on this board
-does not work (see the C5 notes in the README), which is what prompted putting
-health on the network in the first place -- and is a good argument for having
-done it.
+carries `verdicts` and `verdict_avg_ms` every 20 s. The console was unavailable
+for the whole of this session -- esp-idf#18996, see the C5 notes in the README
+-- which is what prompted putting health on the network, and is the argument
+for having done it. The console is recoverable by resetting the board by hand,
+but a measurement that depends on nobody having reset it the wrong way is not
+one worth relying on.
 
 **It is not the transport and not the broker.** Measured separately, the broker
 forwards in **0.6 ms** and the entire backend leg is **1.4 ms**. So ~178 of
