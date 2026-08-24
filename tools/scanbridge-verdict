@@ -2,6 +2,11 @@
 """
 scanbridge-verdict -- a stand-in backend that answers scans.
 
+The reply is an LED command rather than a judgement: the device renders the
+colour, blink and sustain it is given and holds no opinion about what any of
+it means. So the accept/reject convention below lives HERE, and changing what
+an answer looks like is a restart of this script rather than a reflash.
+
 Subscribes to every device's scan topic and replies using the MQTT 5 request/
 response properties the firmware sets: the reply goes to the Response Topic the
 device nominated, carrying back the same Correlation Data, so the device matches

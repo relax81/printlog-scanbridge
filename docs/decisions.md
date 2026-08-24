@@ -49,6 +49,22 @@ approval nor a clean rejection: "the backend said no" and "we could not read
 what the backend said" are different problems and the operator needs to tell
 them apart.
 
+## The device answers whoever replies first
+
+There is no notion of an authorised backend. Anything that can reach the broker
+can answer a scan, and the firmware renders whatever arrives.
+
+That is a consequence of the device being dumb, not an oversight, and it has a
+cost worth stating: two backends running at once both reply, and the operator
+sees whichever landed last. Making the firmware pick a favourite would mean
+teaching it who to trust, which is the policy this design deliberately keeps
+off the device — so the answer belongs upstream, in a backend that claims a
+device and ignores the rest.
+
+It is also the same gap as the authentication one below. A device that renders
+any verdict it is handed is a device that renders a forged one, and both close
+the same way: with the provisioning flow the brief describes.
+
 ## The queue is a jitter buffer, not a store
 
 This device is **not a data logger**. Every scan needs an accept/reject answer,

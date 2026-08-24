@@ -101,15 +101,22 @@ it stalls the radio scheduler with them.
 
 Onboard WS2812 on GPIO 48, **RGB**-ordered on this board (not the usual GRB).
 
+**What the firmware decides** — link state, and the immediate cue that a scan
+went out. None of it waits on the network:
+
 | Colour | Meaning |
 |---|---|
-| amber | **cannot answer** -- scanner or broker missing |
-| dim blue | ready: scanner attached and broker reachable |
-| green flash | scan sent, verdict expected |
-| amber flash | scan held, no link, no verdict coming |
-| red flash | scan lost -- rescan it |
-| bright green pulse | **accepted** |
-| solid red, latched | **rejected** -- clears on the next scan |
+| dim blue | ready: scanner attached **and** broker reachable |
+| amber | cannot answer — scanner or broker missing |
+| green flash | scan sent, an answer is expected |
+| amber flash | scan held, no link, **no answer coming** |
+| red flash | scan lost — rescan it |
+
+**What the backend decides** — everything else. The verdict arrives as a
+colour, a brightness, a blink count and a sustain, and the firmware renders it
+without an opinion about what it means. Green-for-good and latched-red-for-bad
+are conventions `scanbridge-verdict` happens to send; a different backend can
+choose differently without the device changing.
 
 Idle is dim blue rather than off on purpose: dark has to mean broken, or a dead
 board and a working idle one look identical.
@@ -157,6 +164,19 @@ neither approval nor a clean rejection.
 MQTT 5, for request/response (the verdict is matched to its scan by the
 protocol, not by parsing a payload), will-delay, and message expiry. The
 reasoning is in [docs/decisions.md](docs/decisions.md).
+
+### Only one backend at a time
+
+Every backend subscribes to `scanbridge/+/scan` and answers what it hears, so
+two running at once both reply and the device shows whichever landed last.
+This is not theoretical — it bit twice during development, once as a forgotten
+process answering from a warm cache and producing a green where an amber was
+expected, and it looks exactly like a firmware bug.
+
+The firmware cannot help here: it renders the verdict it is given and has no
+way to know two arrived. Preventing it is the backend's job, and the pattern
+that works is for a backend to answer only devices it has claimed rather than
+everything on the topic.
 
 ## scanbridge-watch
 
