@@ -27,6 +27,7 @@
 
 #include "ble_scanner.h"
 #include "netlink.h"
+#include "updater.h"
 #include "uplink.h"
 
 static const char *TAG = "scanbridge";
@@ -312,13 +313,17 @@ static void wifi_lamp_init(void) { }
  */
 static volatile bool s_scanner_up;
 static volatile bool s_uplink_up;
+/* An update in flight ends in a reboot, so the device cannot promise an answer
+ * to anything scanned now. Amber is the honest colour for that -- it already
+ * means "cannot answer", and this is one more reason to be unable to. */
+static volatile bool s_updating;
 
 static void refresh_ready_led(void)
 {
     if (s_latched) {
         return;   /* a held verdict outranks readiness */
     }
-    if (s_scanner_up && s_uplink_up) {
+    if (s_scanner_up && s_uplink_up && !s_updating) {
         LED_READY();
     } else {
         LED_NOTREADY();
@@ -406,6 +411,21 @@ static void on_feedback(const uplink_feedback_t *fb)
 static void on_uplink_up(void)
 {
     s_uplink_up = true;
+
+    /*
+     * This is the rollback gate, and it is deliberately here rather than in
+     * app_main.
+     *
+     * The bootloader will revert to the previous image unless this image says
+     * it works. "It works" cannot mean "it reached app_main" for this device:
+     * an image that boots, joins WiFi and cannot reach the broker is a device
+     * that answers nothing, which is the exact failure the whole design exists
+     * to prevent. So the confirmation waits until the broker is actually
+     * there, and a bad update un-does itself on the next reboot with nobody
+     * standing over it.
+     */
+    updater_mark_valid();
+
     refresh_ready_led();
 }
 
@@ -415,10 +435,78 @@ static void on_uplink_down(void)
     refresh_ready_led();
 }
 
+/* ------------------------------------------------------------------ */
+/* updates                                                             */
+
+static void on_ota_begin(void)
+{
+    s_updating = true;
+    refresh_ready_led();
+}
+
+static void on_ota_progress(int percent)
+{
+    ESP_LOGI(TAG, "update %d%%", percent);
+}
+
+/*
+ * Runs on the updater task, which is allowed to block -- and does, on purpose.
+ *
+ * A reboot with scans still in the queue loses them, and they are in RAM. The
+ * device owes an answer for every one of them, so the update waits for the
+ * queue to drain before taking the reboot. The wait is bounded: if the uplink
+ * is wedged the queue will never empty, and refusing to ever reboot would turn
+ * a recoverable update into a device stuck one version behind forever.
+ */
+#define OTA_DRAIN_TIMEOUT_MS 15000
+
+static void on_ota_done(bool ok, const char *detail)
+{
+    s_updating = false;
+    refresh_ready_led();
+
+    if (!ok) {
+        ESP_LOGE(TAG, "update failed (%s); staying on this image", detail);
+        return;
+    }
+
+    uint32_t waited = 0;
+    while (uplink_queued() > 0 && waited < OTA_DRAIN_TIMEOUT_MS) {
+        ESP_LOGI(TAG, "update ready; waiting for %" PRIu32 " queued scan(s)",
+                 uplink_queued());
+        vTaskDelay(pdMS_TO_TICKS(500));
+        waited += 500;
+    }
+    if (uplink_queued() > 0) {
+        ESP_LOGW(TAG, "rebooting with %" PRIu32 " scan(s) still queued -- they "
+                      "are lost", uplink_queued());
+    }
+
+    ESP_LOGW(TAG, "rebooting into the new image");
+    esp_restart();
+}
+
+static const updater_callbacks_t s_updater_cb = {
+    .on_begin = on_ota_begin,
+    .on_progress = on_ota_progress,
+    .on_done = on_ota_done,
+};
+
+/* Runs on the esp-mqtt event task: hand off and return. updater_start()
+ * creates its own task and does not block here. */
+static void on_ota_request(const char *url, const char *sha256)
+{
+    ESP_LOGW(TAG, "update requested: %s", url);
+    if (!updater_start(url, sha256)) {
+        ESP_LOGE(TAG, "update refused");
+    }
+}
+
 static const uplink_callbacks_t s_uplink_cb = {
     .on_feedback = on_feedback,
     .on_up = on_uplink_up,
     .on_down = on_uplink_down,
+    .on_ota = on_ota_request,
 };
 
 /*
@@ -439,14 +527,15 @@ static void heartbeat_task(void *arg)
     (void)arg;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(20000));
-        char ble[64], net[80], up[80];
+        char ble[64], net[80], up[80], ota[32];
         ble_scanner_status(ble, sizeof(ble));
         netlink_status(net, sizeof(net));
         uplink_status(up, sizeof(up));
-        ESP_LOGI(TAG, "alive: %s | %s | %s", ble, net, up);
+        updater_status(ota, sizeof(ota));
+        ESP_LOGI(TAG, "alive: %s | %s | %s | %s", ble, net, up, ota);
         /* Same sample, over the network. The log line is only visible with a
          * cable attached, and this device is meant to run without one. */
-        uplink_publish_health(ble, net);
+        uplink_publish_health(ble, net, ota);
     }
 }
 
@@ -473,6 +562,8 @@ void app_main(void)
 
     /* Order matters only here: netlink creates the default event loop that
      * uplink registers on, and uplink waits for an IP before connecting. */
+    updater_init(&s_updater_cb);
+
     netlink_start();
     uplink_start(&s_uplink_cb);
 

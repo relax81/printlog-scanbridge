@@ -47,9 +47,27 @@ CONFIG_NETLINK_ROAM_RSSI=-70
 # not just from the datasheet.
 CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
 
-# Custom partition table: the stock 1 MB app partition does not fit BLE + WiFi.
+# Custom partition table: two 3 MB OTA slots, and the stock 1 MB app partition
+# does not fit BLE + WiFi anyway.
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# OTA. Serial flashing this board needs someone holding two buttons (see the
+# C5 notes in the README), which does not scale past one device on one bench.
+#
+# Rollback is the point, not a nicety. The bootloader keeps the previous image
+# until the new one confirms itself, and main.c gates that confirmation on
+# reaching the broker rather than on reaching app_main -- an image that boots
+# and cannot answer a scan is not a working image, and this is the only way a
+# device with no console recovers from a bad update without a visit.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Plain http:// for now. The image crosses the same LAN as the unauthenticated
+# MQTT it was requested over, so TLS here would guard the smaller hole; both
+# close with the brief's provisioning flow. The SHA256 in the request is
+# checked against what actually landed in flash, which catches corruption but
+# not an attacker who can also choose the hash.
+CONFIG_ESP_HTTPS_OTA_ALLOW_HTTP=y
 
 # MQTT. Broker URI is site-specific; set it in sdkconfig.defaults.local.
 CONFIG_UPLINK_URI=""

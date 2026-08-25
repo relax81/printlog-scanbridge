@@ -157,6 +157,7 @@ topics:
 | `scanbridge/<id>/scan` | uplink | 1 | no |
 | `scanbridge/<id>/status` | uplink | 1 | **yes** (also the last will) |
 | `scanbridge/<id>/verdict` | downlink | 1 | no |
+| `scanbridge/<id>/config` | downlink | 1 | no |
 | `scanbridge/<id>/health` | uplink | 0 | no |
 
 ```json
@@ -224,6 +225,65 @@ The firmware cannot help here: it renders the verdict it is given and has no
 way to know two arrived. Preventing it is the backend's job, and the pattern
 that works is for a backend to answer only devices it has claimed rather than
 everything on the topic.
+
+## Updates
+
+Serial flashing this board needs someone standing at it holding two buttons
+(see *Serial notes*), which does not scale past one device on one bench. So
+firmware goes over the air:
+
+```sh
+./tools/scanbridge-update build/scanbridge.bin
+```
+
+It serves the image over HTTP from this machine, publishes the URL and its
+SHA256 to `scanbridge/<id>/config`, and watches until the device comes back:
+
+```
+image  build/scanbridge.bin  1.47 MB
+sha256 4c8f2b...
+device scanbridge-a1b2c3  (running 112a6a4)
+serving http://192.0.2.5:41337/scanbridge.bin
+  ota=12%
+  ota=87%
+  ota=idle
+
+back up: d72961f  (was 112a6a4)
+```
+
+The request is a plain JSON command, so nothing stops you sending it by hand:
+
+```json
+{"cmd":"ota","url":"http://desk.lan:8080/scanbridge.bin","sha256":"4c8f2b..."}
+```
+
+### A bad update undoes itself
+
+Two things have to be true before the device keeps a new image, and neither is
+"it booted".
+
+The SHA256 is checked against **what landed in flash**, not what was sent, and
+before the slot is made bootable. A truncated download, a proxy serving
+something else, or a write that did not stick all fail the same way: the update
+is refused and the running image is untouched.
+
+Then rollback. The bootloader keeps the previous image until the new one
+confirms itself, and that confirmation is deliberately **gated on reaching the
+broker** rather than on reaching `app_main`. An image that boots, joins WiFi,
+and cannot reach the broker is a device that answers nothing -- which is the
+exact failure this whole design exists to prevent -- so it never confirms, and
+the next reboot reverts it. Nobody has to visit the device.
+
+The reboot also waits for the scan queue to drain, up to 15 s. The queue is in
+RAM and every scan in it is owed an answer; an update is never worth an
+unanswered item. The wait is bounded, because a wedged uplink would otherwise
+mean a device that can never be updated again.
+
+`scanbridge/<id>/config` is not authenticated, like everything else here.
+Anyone on the LAN can ask the device to install firmware from a URL they
+choose. That is a bigger hole than forging a scan and it closes the same way,
+with the brief's provisioning flow -- **do not put this on a floor as it
+stands.**
 
 ## scanbridge-watch
 

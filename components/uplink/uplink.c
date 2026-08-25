@@ -632,8 +632,37 @@ static void on_mqtt_event(void *arg, esp_event_base_t base,
                 ESP_LOGI(TAG, "verdict for seq %" PRIu32 " (duplicate or "
                               "late): %.*s", seq, e->data_len, e->data);
             }
-        } else {
+        } else if (e->topic_len == (int)strlen(s_topic_config) &&
+                   strncmp(e->topic, s_topic_config, e->topic_len) == 0) {
+            /*
+             * Parsed with cJSON, like the verdict and for the same reason:
+             * this arrives from off-device and a substring match would let
+             * {"note":"cmd:ota"} start a firmware download. Nothing here is
+             * authenticated -- see decisions.md -- so anyone on the LAN can
+             * send this. That is the same exposure as forging a scan, and it
+             * closes with the same provisioning flow.
+             */
             ESP_LOGI(TAG, "config: %.*s", e->data_len, e->data);
+
+            cJSON *root = cJSON_ParseWithLength(e->data, e->data_len);
+            if (root == NULL) {
+                ESP_LOGW(TAG, "unparseable config; ignoring");
+                break;
+            }
+            const cJSON *cmd = cJSON_GetObjectItemCaseSensitive(root, "cmd");
+            if (cJSON_IsString(cmd) && strcmp(cmd->valuestring, "ota") == 0) {
+                const cJSON *url = cJSON_GetObjectItemCaseSensitive(root, "url");
+                const cJSON *sha = cJSON_GetObjectItemCaseSensitive(root, "sha256");
+                if (!cJSON_IsString(url) || url->valuestring[0] == '\0') {
+                    ESP_LOGW(TAG, "ota request with no url; ignoring");
+                } else if (s_cb.on_ota) {
+                    s_cb.on_ota(url->valuestring,
+                                cJSON_IsString(sha) ? sha->valuestring : NULL);
+                }
+            } else {
+                ESP_LOGW(TAG, "config: no command I understand");
+            }
+            cJSON_Delete(root);
         }
         break;
 
@@ -798,7 +827,16 @@ uplink_result_t uplink_publish_scan(const char *code, size_t len)
 }
 
 
-void uplink_publish_health(const char *ble, const char *net)
+uint32_t uplink_queued(void)
+{
+    if (!s_enabled || s_queue == NULL) {
+        return 0;
+    }
+    return (uint32_t)uxQueueMessagesWaiting(s_queue);
+}
+
+void uplink_publish_health(const char *ble, const char *net,
+                           const char *ota)
 {
     if (!s_enabled || !s_up) {
         return;   /* nothing to publish it over; the next sample will do */
@@ -821,9 +859,11 @@ void uplink_publish_health(const char *ble, const char *net)
     int n = snprintf(buf, sizeof(buf),
                      "{\"id\":\"%s\",\"uptime_ms\":%llu,"
                      "\"ble\":\"%s\",\"wifi\":\"%s\",\"mqtt\":\"%s\","
+                     "\"ota\":\"%s\","
                      "\"verdicts\":%" PRIu32 ",\"verdict_avg_ms\":%" PRIu32 "}",
                      s_id, (unsigned long long)(esp_timer_get_time() / 1000),
-                     ble ? ble : "", net ? net : "", mqtt, s_verdicts, avg);
+                     ble ? ble : "", net ? net : "", mqtt, ota ? ota : "",
+                     s_verdicts, avg);
     if (n <= 0 || (size_t)n >= sizeof(buf)) {
         return;   /* truncated JSON is worse than no sample */
     }

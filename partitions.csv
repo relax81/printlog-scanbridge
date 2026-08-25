@@ -1,22 +1,27 @@
-# The default single-app table gives the app 1 MB, and the BLE stack plus WiFi
-# already needs ~1 MB, so it overflows the moment MQTT lands. NVS keeps the
-# stock offset and size deliberately: moving it would wipe the scanner bond on
-# every repartition.
+# Two OTA slots on the C5's 8 MB. The 4 MB bench board could not hold them --
+# dual OTA plus a flash-backed queue did not fit alongside both radios, which
+# is the brief's flash-budget risk and the concrete reason production needed
+# this part. That constraint is gone, and OTA is a requirement, so the factory
+# partition is retired.
 #
-# This layout was sized for the 4 MB bench board and is unchanged on the 8 MB
-# C5, so roughly 4 MB past 0x400000 is currently unallocated. That is
-# deliberate: a retarget should not silently redesign the flash map, and an
-# unallocated tail can be claimed later, whereas shrinking a spiffs partition
-# to make room wipes it.
+# NVS keeps the stock offset AND size deliberately. It holds the scanner bond
+# and the sequence-number reservation, and moving it wipes both on every
+# repartition -- a device that forgets its bond needs someone to walk over and
+# re-pair it, which is the failure this project exists to avoid.
 #
-# Still no OTA slots. The constraint that ruled them out was 4 MB, and that
-# constraint is gone -- dual OTA plus a flash-backed queue now fits. Adding
-# them means replacing "factory" with otadata + ota_0 + ota_1, which changes
-# how the device is flashed and recovered, so it is a decision to take on
-# purpose rather than a side effect of moving boards.
+# 3 MB per slot against a 1.42 MB app. That looks generous and is not: the app
+# grew ~40% in a single afternoon adding a lamp, a band mode and a health
+# topic, and a slot that cannot hold a future image is a device that cannot be
+# updated remotely -- which is the whole point of having slots.
 #
-# Name,     Type, SubType,  Offset,   Size
-nvs,        data, nvs,      0x9000,   0x6000
-phy_init,   data, phy,      0xf000,   0x1000
-factory,    app,  factory,  0x10000,  0x2F0000
-storage,    data, spiffs,   0x300000, 0x100000
+# storage is unused today. It is the flash-backed queue's home when scans need
+# to outlive a power cut, and it is placed last so it can grow into whatever
+# the app slots do not need.
+#
+# Name,     Type, SubType,  Offset,    Size
+nvs,        data, nvs,      0x9000,    0x6000
+otadata,    data, ota,      0xf000,    0x2000
+phy_init,   data, phy,      0x11000,   0x1000
+ota_0,      app,  ota_0,    0x20000,   0x300000
+ota_1,      app,  ota_1,    0x320000,  0x300000
+storage,    data, spiffs,   0x620000,  0x1E0000

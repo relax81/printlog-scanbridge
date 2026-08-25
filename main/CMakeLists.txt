@@ -3,5 +3,5 @@
 idf_component_register(
     SRCS "main.c"
     INCLUDE_DIRS "."
-    REQUIRES ble_scanner netlink uplink espressif__led_strip nvs_flash esp_timer driver
+    REQUIRES ble_scanner netlink uplink updater espressif__led_strip nvs_flash esp_timer driver
 )

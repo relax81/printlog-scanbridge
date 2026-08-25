@@ -83,6 +83,48 @@ off/blink/solid for down/joining/up, and it is wrong here for the same reason
 dark idle is wrong -- it makes a disconnected board and a dead one identical.
 So down blinks, and off is reserved.
 
+## A new image proves itself by answering, not by booting
+
+OTA became a requirement, which retired the `factory` partition and the
+argument that had kept it: dual OTA plus a flash-backed queue did not fit on
+the bench board's 4 MB, and the C5's 8 MB was chosen partly to end that. Two
+3 MB slots now, against a 1.47 MB app.
+
+The interesting decision is not the layout, it is what counts as a working
+image.
+
+ESP-IDF's rollback support boots a new image once and reverts unless the image
+calls `esp_ota_mark_app_valid_cancel_rollback()`. The obvious place for that
+call is early in `app_main`, and for most firmware that is right: if it runs,
+it works.
+
+It is wrong here. This device owes an answer for every scan, so an image that
+boots, brings up WiFi and cannot reach the broker is not a degraded device --
+it is a device that answers nothing, which is the failure the entire design
+exists to prevent. Confirming such an image would make the rollback mechanism
+agree that a useless device is a working one.
+
+So the call sits in `on_uplink_up()`. The image is confirmed when the broker is
+reachable and not before. A bad SSID, a wrong password, a broken uplink, a
+change that compiles and cannot connect -- all of them now fail safe, on a
+device with no console, without anyone walking over to it.
+
+The cost is a class of false rollback: an image that is fine but boots while
+the broker happens to be down will revert. That is the right way round. A
+device one version behind is a nuisance; a device that cannot answer and does
+not know it is the thing being prevented.
+
+The same reasoning puts the SHA256 check *before* the slot is made bootable
+rather than after. IDF already embeds a hash the bootloader verifies, so a
+corrupt image fails to boot either way -- but failing it before the reboot is
+the difference between a device that ignored a bad update and one that rebooted
+into a rollback in front of an operator.
+
+And the reboot waits for the scan queue to drain, because the queue is in RAM
+and every scan in it is owed an answer. Bounded at 15 s: a wedged uplink would
+otherwise mean a device that can never be updated again, which trades a
+temporary problem for a permanent one.
+
 ## The device answers whoever replies first
 
 There is no notion of an authorised backend. Anything that can reach the broker

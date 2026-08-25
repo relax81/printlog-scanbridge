@@ -51,6 +51,16 @@ typedef struct {
     void (*on_feedback)(const uplink_feedback_t *fb);
     void (*on_up)(void);
     void (*on_down)(void);
+    /*
+     * A firmware update was asked for on the config topic. `sha256` is NULL if
+     * the request did not carry one.
+     *
+     * uplink parses the request and does not act on it, for the same reason
+     * ble_scanner reports scans rather than publishing them: what the device
+     * does about an update is policy, and policy lives in main.c. uplink knows
+     * about MQTT and must not learn about firmware.
+     */
+    void (*on_ota)(const char *url, const char *sha256);
 } uplink_callbacks_t;
 
 /* Starts the client and its publisher task. Returns immediately; the
@@ -83,6 +93,16 @@ uplink_result_t uplink_publish_scan(const char *code, size_t len);
 void uplink_status(char *out, size_t len);
 
 /*
+ * Scans queued but not yet published.
+ *
+ * Exposed so a reboot can wait for them. Rebooting into a new image with scans
+ * still in a RAM queue loses them silently, and a lost scan is the one failure
+ * this device is not allowed to have -- an update is never worth an unanswered
+ * item.
+ */
+uint32_t uplink_queued(void);
+
+/*
  * Publish one health sample to scanbridge/<id>/health.
  *
  * The heartbeat carries the only copy of several numbers that matter -- the
@@ -100,4 +120,5 @@ void uplink_status(char *out, size_t len);
  * Caller supplies the other components' status lines, because uplink does not
  * know about them and should not start now.
  */
-void uplink_publish_health(const char *ble, const char *net);
+void uplink_publish_health(const char *ble, const char *net,
+                           const char *ota);
