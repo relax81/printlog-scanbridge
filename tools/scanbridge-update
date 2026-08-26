@@ -123,34 +123,63 @@ def main() -> int:
 
     before = seen.get(target, {}).get("ver", "?")
     addr = lan_address(args.host)
+    if addr.startswith("127."):
+        print(f"the route to the broker is loopback ({addr}), so any URL served\n"
+              f"here is unreachable from the device. Pass the broker by its\n"
+              f"LAN address instead of localhost.", file=sys.stderr)
+        return 1
     host, port, _ = serve(args.image, addr)
     url = f"http://{host}:{port}/scanbridge.bin"
     print(f"device {target}  (running {before})")
     print(f"serving {url}")
 
-    c.publish(f"scanbridge/{target}/config",
-              json.dumps({"cmd": "ota", "url": url, "sha256": sha}), qos=1)
+    info = c.publish(f"scanbridge/{target}/config",
+                     json.dumps({"cmd": "ota", "url": url, "sha256": sha}), qos=1)
+    # Wait for it to actually leave. Publishing and exiting loses the message:
+    # QoS 1 hands off to the network thread, and the process was gone before it
+    # ran -- which looks exactly like a device ignoring the command.
+    info.wait_for_publish(timeout=10)
+    if not info.is_published():
+        print("could not deliver the request to the broker", file=sys.stderr)
+        return 1
+
+    # From here, any status we see is a *new* one. The retained copy replayed at
+    # subscribe time carries the uptime it had when it first connected, so
+    # treating a small uptime as "it rebooted" declares success immediately.
+    seen.pop(target, None)
+    armed = time.time()
 
     deadline = time.time() + args.timeout
     last = None
-    rebooted = False
+    started = False
     while time.time() < deadline:
         for h in list(health):
             health.remove(h)
             if h.get("_dev") != target:
                 continue
             ota = h.get("ota", "")
-            if ota != last:
+            if ota and ota != last:
                 last = ota
+                if ota != "ota=idle":
+                    started = True
                 print(f"  {ota}")
-        st = seen.get(target, {})
-        if st.get("state") == "online" and st.get("uptime_ms", 1 << 30) < 30000:
-            if not rebooted:
-                rebooted = True
-                print(f"\nback up: {st.get('ver')}  (was {before})")
-                if st.get("ver") == before:
-                    print("  version unchanged -- rolled back, or the same build")
-                return 0
+
+        st = seen.get(target)
+        if st and st.get("state") == "online":
+            ver = st.get("ver", "?")
+            print(f"\nback up: {ver}  (was {before})")
+            if ver == before:
+                print("  version unchanged -- rolled back, or the same build")
+                return 1
+            return 0
+
+        if not started and time.time() - armed > 45:
+            print("\nthe device has not started downloading after 45s.",
+                  file=sys.stderr)
+            print("it is still on the old image and still running.",
+                  file=sys.stderr)
+            return 1
+
         time.sleep(0.5)
 
     print(f"\ntimed out after {args.timeout}s; device did not come back",
