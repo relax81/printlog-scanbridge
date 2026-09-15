@@ -11,6 +11,11 @@ Target is a **XIAO ESP32-C5**. Phases 1-2 were developed on an ESP32-S3 bench
 board and the BLE central code carried over unchanged; the differences that did
 matter were all board-level, not chip-level, and are noted where they bite.
 
+**Also works with the NETUM C750**, which is a different OEM family entirely --
+a Feasycom FSC-BT825 module with its own command set -- selected as a profile
+in `menuconfig`. Same data path, every identifier different; the details are in
+[docs/scanner.md](docs/scanner.md).
+
 **Probably works with rebrands of the same scanner.** The SA1100 is one badge on
 a widely-relabelled OEM design, and the `%%SpecCode` configuration dialect is
 shared: `juitnow/juit-alacrity-setup` documents 274 of the same codes for an

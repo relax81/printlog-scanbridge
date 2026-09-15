@@ -33,9 +33,12 @@ static const char *TAG = "scanbridge.ble";
 #define SETUP_TIMEOUT_MS    CONFIG_BLE_SCANNER_SETUP_TIMEOUT_MS
 #define TEARDOWN_GRACE_MS   CONFIG_BLE_SCANNER_TEARDOWN_GRACE_MS
 
-#define UUID_SVC_DATA   0xFEEA
-#define UUID_CHR_RX     0x2AA1   /* notify: scanner -> us */
-#define UUID_CHR_TX     0x2AA2   /* write:  us -> scanner */
+/* Per-scanner. The SA1100 and the NETUM C750 have the same data path and
+ * different numbers for everything, so the numbers come from the profile in
+ * Kconfig and the code does not know which scanner it is talking to. */
+#define UUID_SVC_DATA   CONFIG_BLE_SCANNER_UUID_SVC
+#define UUID_CHR_RX     CONFIG_BLE_SCANNER_UUID_RX   /* notify: scanner -> us */
+#define UUID_CHR_TX     CONFIG_BLE_SCANNER_UUID_TX   /* write:  us -> scanner */
 
 /* A scan is terminated by CR under the default suffix configuration, but the
  * suffix is user-configurable and can be switched off, so an idle timer backs
@@ -89,6 +92,83 @@ static int on_cccd_read(uint16_t conn, const struct ble_gatt_error *err,
 
 static uint8_t  s_own_addr_type;
 static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+static uint16_t s_tx_val_handle;   /* the scanner's command characteristic */
+
+/* ------------------------------------------------------------------ */
+/* battery                                                             */
+/*
+ * The reply to %BAT_VOL# arrives on the notify characteristic, in the same
+ * stream as barcodes, as "BAT_VOL=3.82V 61%" plus the usual CR. It has to be
+ * caught by prefix before emit_scan() hands it to the application, or the
+ * operator gets a verdict on their battery level. The same filter also
+ * swallows the output of scanning the %BAT_VOL# barcode by hand, which is
+ * the same bytes and equally not a product.
+ */
+#if CONFIG_BLE_SCANNER_BATTERY
+#define BATTERY_CMD    "%BAT_VOL#"
+#define BATTERY_REPLY  "BAT_VOL="
+
+static esp_timer_handle_t s_bat_timer;
+static volatile int       s_bat_pct = -1;
+static volatile int       s_bat_mv  = -1;
+
+static void battery_ask(void)
+{
+    if (s_conn_handle == BLE_HS_CONN_HANDLE_NONE || s_tx_val_handle == 0) {
+        return;
+    }
+    /* No response wanted: the answer comes back as a notification, and a
+     * write-with-response would just add a round trip for an ACK. */
+    int rc = ble_gattc_write_no_rsp_flat(s_conn_handle, s_tx_val_handle,
+                                         BATTERY_CMD, sizeof(BATTERY_CMD) - 1);
+    if (rc != 0) {
+        ESP_LOGW(TAG, "battery query failed: %d", rc);
+    }
+}
+
+static void battery_tick(void *arg)
+{
+    (void)arg;
+    battery_ask();
+}
+
+/* Parses "3.82V 61%" by hand. sscanf("%f") is not guaranteed under the nano
+ * libc, and the format is fixed enough not to need it. */
+static bool battery_reply(const char *s, size_t n)
+{
+    const size_t plen = sizeof(BATTERY_REPLY) - 1;
+    if (n < plen || memcmp(s, BATTERY_REPLY, plen) != 0) {
+        return false;
+    }
+    const char *q = s + plen;
+    int mv = 0, pct = -1;
+    /* volts: digits [ '.' up to 3 digits ] 'V' */
+    while (*q >= '0' && *q <= '9') { mv = mv * 10 + (*q - '0'); q++; }
+    mv *= 1000;
+    if (*q == '.') {
+        q++;
+        int scale = 100;
+        while (*q >= '0' && *q <= '9' && scale > 0) {
+            mv += (*q - '0') * scale; scale /= 10; q++;
+        }
+        while (*q >= '0' && *q <= '9') q++;   /* extra precision, ignored */
+    }
+    if (*q == 'V') q++;
+    while (*q == ' ') q++;
+    if (*q >= '0' && *q <= '9') {
+        pct = 0;
+        while (*q >= '0' && *q <= '9') { pct = pct * 10 + (*q - '0'); q++; }
+    }
+    if (pct < 0 || pct > 100) {
+        ESP_LOGW(TAG, "battery reply not understood: %s", s);
+        return true;   /* still not a barcode */
+    }
+    s_bat_mv = mv;
+    s_bat_pct = pct;
+    ESP_LOGI(TAG, "battery %d%% (%d mV)", pct, mv);
+    return true;
+}
+#endif
 static uint16_t s_rx_val_handle;
 static uint16_t s_rx_cccd_handle;
 
@@ -246,6 +326,11 @@ static void emit_scan(void)
     if (n == 0) {
         return;
     }
+#if CONFIG_BLE_SCANNER_BATTERY
+    if (battery_reply(s_buf, n)) {
+        return;   /* telemetry, not a product */
+    }
+#endif
     s_scan_count++;
     ESP_LOGI(TAG, "SCAN #%" PRIu32 " (%u bytes): %s",
              s_scan_count, (unsigned)n, s_buf);
@@ -371,6 +456,14 @@ static int on_cccd_read(uint16_t conn, const struct ble_gatt_error *err,
     uint16_t got = 0;
     ble_hs_mbuf_to_flat(attr->om, v, sizeof(v), &got);
     ESP_LOGI(TAG, "CCCD now 0x%02x%02x -- pull the trigger", v[1], v[0]);
+#if CONFIG_BLE_SCANNER_BATTERY
+    /* Only now: the reply is a notification, and asking before the CCCD is
+     * set would get an answer nobody is listening for. */
+    battery_ask();
+    esp_timer_start_periodic(s_bat_timer,
+                             (uint64_t)CONFIG_BLE_SCANNER_BATTERY_INTERVAL_S
+                             * 1000000ULL);
+#endif
     return 0;
 }
 
@@ -443,6 +536,7 @@ static int on_chr(uint16_t conn, const struct ble_gatt_error *err,
         ESP_LOGI(TAG, "found notify char 0x%04X, value handle %u",
                  uuid, chr->val_handle);
     } else if (uuid == UUID_CHR_TX) {
+        s_tx_val_handle = chr->val_handle;
         ESP_LOGI(TAG, "found write char 0x%04X, value handle %u",
                  uuid, chr->val_handle);
     }
@@ -561,6 +655,10 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
                  event->disconnect.reason);
 
         s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+        s_tx_val_handle = 0;
+#if CONFIG_BLE_SCANNER_BATTERY
+        esp_timer_stop(s_bat_timer);   /* last reading stays; it is still true */
+#endif
         s_len = 0;
         s_overflow = false;
         s_flush_armed = false;
@@ -746,6 +844,12 @@ void ble_scanner_start(const ble_scanner_callbacks_t *cb)
         .callback = idle_flush_cb, .name = "scanflush",
     };
     ESP_ERROR_CHECK(esp_timer_create(&iargs, &s_idle_timer));
+#if CONFIG_BLE_SCANNER_BATTERY
+    const esp_timer_create_args_t bargs = {
+        .callback = battery_tick, .name = "ble_battery",
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&bargs, &s_bat_timer));
+#endif
 
     ESP_LOGI(TAG, "build: NIMBLE_BLE_SM=%d SM_LEGACY=%d SM_SC=%d",
              NIMBLE_BLE_SM, MYNEWT_VAL(BLE_SM_LEGACY), MYNEWT_VAL(BLE_SM_SC));
@@ -784,9 +888,29 @@ void ble_scanner_status(char *out, size_t len)
     struct ble_gap_conn_desc d;
     if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE &&
         ble_gap_conn_find(s_conn_handle, &d) == 0) {
-        snprintf(out, len, "ble=up itvl=%.2fms scans=%" PRIu32,
-                 d.conn_itvl * 1.25, s_scan_count);
+        int n = snprintf(out, len, "ble=up itvl=%.2fms scans=%" PRIu32,
+                         d.conn_itvl * 1.25, s_scan_count);
+#if CONFIG_BLE_SCANNER_BATTERY
+        if (s_bat_pct >= 0 && n > 0 && (size_t)n < len) {
+            snprintf(out + n, len - n, " bat=%d%%", s_bat_pct);
+        }
+#endif
     } else {
         snprintf(out, len, "ble=scanning scans=%" PRIu32, s_scan_count);
     }
+}
+
+bool ble_scanner_battery(int *pct, int *mv)
+{
+#if CONFIG_BLE_SCANNER_BATTERY
+    if (s_bat_pct < 0) {
+        return false;
+    }
+    if (pct) *pct = s_bat_pct;
+    if (mv)  *mv  = s_bat_mv;
+    return true;
+#else
+    (void)pct; (void)mv;
+    return false;
+#endif
 }

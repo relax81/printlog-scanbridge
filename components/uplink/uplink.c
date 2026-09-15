@@ -836,7 +836,7 @@ uint32_t uplink_queued(void)
 }
 
 void uplink_publish_health(const char *ble, const char *net,
-                           const char *ota)
+                           const char *ota, int battery_pct)
 {
     if (!s_enabled || !s_up) {
         return;   /* nothing to publish it over; the next sample will do */
@@ -856,13 +856,17 @@ void uplink_publish_health(const char *ble, const char *net,
      * fixed words -- no quotes or backslashes can appear in them -- so they go
      * in unescaped. If a component ever starts formatting arbitrary text into
      * one, it needs json_escape() above. */
+    char bat[12] = "null";   /* "null", or 0-100; sized for any int so -Wformat-truncation is satisfied */
+    if (battery_pct >= 0) {
+        snprintf(bat, sizeof(bat), "%d", battery_pct);
+    }
     int n = snprintf(buf, sizeof(buf),
                      "{\"id\":\"%s\",\"uptime_ms\":%llu,"
                      "\"ble\":\"%s\",\"wifi\":\"%s\",\"mqtt\":\"%s\","
-                     "\"ota\":\"%s\","
+                     "\"ota\":\"%s\",\"battery_pct\":%s,"
                      "\"verdicts\":%" PRIu32 ",\"verdict_avg_ms\":%" PRIu32 "}",
                      s_id, (unsigned long long)(esp_timer_get_time() / 1000),
-                     ble ? ble : "", net ? net : "", mqtt, ota ? ota : "",
+                     ble ? ble : "", net ? net : "", mqtt, ota ? ota : "", bat,
                      s_verdicts, avg);
     if (n <= 0 || (size_t)n >= sizeof(buf)) {
         return;   /* truncated JSON is worse than no sample */

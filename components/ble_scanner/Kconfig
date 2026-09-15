@@ -19,9 +19,93 @@ config BLE_SCANNER_ENCRYPT
 
         Turn it on to pair fresh on each connect; nothing is ever stored.
 
+choice BLE_SCANNER_PROFILE
+    prompt "Scanner model"
+    default BLE_SCANNER_PROFILE_SA1100
+    help
+        Which scanner this bridge talks to. The data path is the same shape
+        for both -- ASCII barcode plus CR over a notify characteristic -- and
+        every identifier differs, so a profile is a set of defaults for the
+        options below rather than different code.
+
+        SA1100: the ScanAvenger and its %%SpecCode rebrands. See
+        docs/scanner.md.
+
+        NETUM C750: a Feasycom FSC-BT825 module, configured with Feasycom AT+
+        commands and NETUM $XX#YY engine codes. It ships using its 2.4 GHz USB
+        dongle and must be moved to the Bluetooth interface (%#IFSNO$4) before
+        BLE mode (AT+MODE=3) means anything. See the NETUM section of
+        docs/scanner.md.
+
+config BLE_SCANNER_PROFILE_SA1100
+    bool "ScanAvenger SA1100 (and %%SpecCode rebrands)"
+
+config BLE_SCANNER_PROFILE_NETUM_C750
+    bool "NETUM C750 (Feasycom FSC-BT825)"
+
+endchoice
+
 config BLE_SCANNER_NAME
-    string "Advertised name to look for"
-    default "ScanAvengerBLE"
+    string "Advertised name to look for (prefix match)"
+    default "ScanAvengerBLE" if BLE_SCANNER_PROFILE_SA1100
+    default "C750" if BLE_SCANNER_PROFILE_NETUM_C750
+    help
+        Matched as a prefix, and only as one of two ways in: an advertisement
+        carrying the data service UUID below is accepted regardless of name.
+
+        The C750 default is a prefix on purpose. AT+NAME=C750-XXXX names each
+        unit after its own MAC suffix, so "C750" matches a fleet while the
+        health topic still shows which one attached.
+
+config BLE_SCANNER_UUID_SVC
+    hex "Data service UUID (16-bit)"
+    default 0xFEEA if BLE_SCANNER_PROFILE_SA1100
+    default 0xFFF0 if BLE_SCANNER_PROFILE_NETUM_C750
+    help
+        Both scanners advertise this, which is what makes it usable as the
+        match key. On the SA1100 it is a SIG-assigned value reused for vendor
+        purposes; on the C750 it is the FSC-BT825's serial-over-BLE service.
+
+config BLE_SCANNER_UUID_RX
+    hex "Notify characteristic (scanner -> bridge)"
+    default 0x2AA1 if BLE_SCANNER_PROFILE_SA1100
+    default 0xFFF1 if BLE_SCANNER_PROFILE_NETUM_C750
+
+config BLE_SCANNER_UUID_TX
+    hex "Write characteristic (bridge -> scanner)"
+    default 0x2AA2 if BLE_SCANNER_PROFILE_SA1100
+    default 0xFFF2 if BLE_SCANNER_PROFILE_NETUM_C750
+    help
+        On the SA1100 this accepts writes and does nothing. On the C750 it is
+        live: NETUM engine codes ($RF#ST00 to disable idle sleep, %BAT_VOL#
+        for battery, %SCANTM#n# to trigger a scan from the host) go here.
+
+config BLE_SCANNER_BATTERY
+    bool "Ask the scanner for its battery level"
+    default y if BLE_SCANNER_PROFILE_NETUM_C750
+    default n
+    help
+        Writes %BAT_VOL# to the scanner's command characteristic once setup
+        completes, and again every BATTERY_INTERVAL_S while connected. The
+        reply arrives on the *same* notify characteristic as barcodes, as a
+        line reading "BAT_VOL=3.82V 61%", and is recognised by that prefix
+        and kept out of the scan path -- verified by scanning the %BAT_VOL#
+        barcode by hand, which published the battery as scan #3130 before
+        this filter existed.
+
+        Off for the SA1100: its write characteristic accepts anything and
+        does nothing, so there is nothing to ask.
+
+config BLE_SCANNER_BATTERY_INTERVAL_S
+    int "Re-ask every (s) while connected"
+    depends on BLE_SCANNER_BATTERY
+    default 300
+    range 30 3600
+    help
+        The C750 sleeps after a minute idle and reconnects on the next
+        trigger pull, so the on-connect query already refreshes the reading
+        several times an hour under real use. This interval only matters
+        during long continuous sessions.
 
 config BLE_SCANNER_SETUP_TIMEOUT_MS
     int "Give up on connection setup after (ms)"

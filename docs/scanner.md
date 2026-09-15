@@ -189,3 +189,105 @@ Without it, "pairing was requested and ignored" and "pairing was never
 requested" produced identical output -- no output -- which is exactly the
 ambiguity that made this hard to find.
 
+## NETUM C750
+
+A second scanner, and a different OEM family. The README guessed NETUM units
+would share the SA1100's protocol; the guess was half right. The *shape* is
+identical -- ASCII barcode plus CR over a notify characteristic, one scan per
+notification -- and every identifier differs. Nothing about the SA1100's
+`%%SpecCode` dialect applies. The firmware handles it as a profile
+(`idf.py menuconfig` -> *Scanner BLE link* -> *Scanner model*), which is a set
+of defaults rather than different code.
+
+### Device facts
+
+| | |
+|---|---|
+| Bluetooth module | **Feasycom FSC-BT825**, fw 1.6.5, hw 1.1 (from the Device Information service) |
+| Advertised name | factory `C barcode scanner`; renamed here to `C750-C30D` |
+| Advertised service | `0xFFF0` (16-bit) -- the FSC-BT825 serial-over-BLE service |
+| Notify characteristic | `0xFFF1`, value handle 10, CCCD 12 |
+| Write characteristic | `0xFFF2`, value handle 13, write and write-without-response -- **live**, unlike the SA1100's |
+| Also present | `0x180A` Device Information: manufacturer, model, serial, hw/fw revision |
+| Address | random static, derived from the serial (`DC0D304BC30D` -> `DD:0D:30:4B:C3:0D`) |
+| Payload | raw ASCII, bare `CR` -- same as the SA1100; 30-byte codes arrive whole |
+| Connection interval | 15 ms (the SA1100 forces 20) |
+| Pairing | NETUM's own SDK never bonds; plaintext link |
+| Idle | sleeps after 1 min; `$RF#ST00` disables it |
+
+The random static address matters for one thing: it is LE-only, so the BlueZ
+BR/EDR paging trap above does not apply here even though the module is
+dual-mode.
+
+### Two command sets, and the interface trap
+
+The scanner forwards `AT+` barcodes to the Feasycom module and `$XX#YY` /
+`%#...` barcodes to its own engine. The manual prints all of them as images
+with no text under them; these were recovered by decoding the barcodes from
+the PDF and pinning each to its caption by pixel position.
+
+**It ships using its 2.4 GHz USB dongle, not Bluetooth.** The Bluetooth
+HID/SPP/BLE codes select a mode *within* the Bluetooth interface, and do
+nothing visible until Bluetooth is the active interface. This cost an hour:
+`AT+MODE=3` was scanned, nothing advertised, and the scanner was fine.
+
+| step | code | |
+|---|---|---|
+| 1 | `%#IFSNO$4` | *Working via Bluetooth* -- select the interface |
+| 2 | `AT+MODE=3` | BLE mode (1 = SPP, 2 = HID, the default) |
+| 3 | `AT+NAME=C750-C30D` | name it; see below |
+| escape | `AT+MODE=2` | back to HID; forget the old host first |
+| | `%%ALL-CH` | un-pair from a previous host |
+
+Also: "wired wins automatically" -- a plugged-in USB cable overrides all of
+this.
+
+### Naming
+
+Feasycom documents `AT+NAME` as the Classic name and `AT+LENAME` as the BLE
+one. NETUM's firmware does not honour that split: `AT+LENAME=` did nothing
+here, while `AT+NAME=` -- the form NETUM's own "Modify Bluetooth Name" tool
+generates, decoded from its QR -- changed the BLE name. That also explains
+the factory name: `C barcode scanner` is simply what someone set with
+`AT+NAME` on the line.
+
+Naming convention: model plus the unit's MAC suffix, `C750-C30D`. It matches
+the bridge's `scanbridge-1f4688` and the label printers' `Y813BT-EAFF`, stays
+under the advertising-packet budget, and lets the firmware match on the
+`C750` prefix while health shows which unit attached.
+
+### What the write characteristic can do
+
+On the SA1100 the write characteristic accepts bytes and does nothing. On the
+C750 it is the engine's command channel, which makes several things possible
+from the bridge that were not before. From NETUM's Android BLE SDK
+(`Scanner.java`):
+
+| | |
+|---|---|
+| `$RF#ST00` | never sleep (`$RF#ST02` = 1 min, the default) |
+| `%BAT_VOL#` | battery level -- belongs in the health topic |
+| `%SCANTM#n#` | soft trigger, n = 1-7 seconds -- a scan fired from the host |
+| `$SW#VER` | firmware version |
+| `%#NORMD` / `%#INVMD` | normal vs store-and-forward mode |
+
+`%BAT_VOL#` is sent on every connect and every five minutes after. The reply
+comes back on the notify characteristic as `BAT_VOL=3.82V 61%` -- in the same
+stream as barcodes, which is why it is filtered by prefix before the scan
+path sees it. It reaches the health topic as `battery_pct`.
+
+Idle sleep is left on deliberately. The scanner reattaches within a couple of
+seconds of a trigger pull, which makes the one-minute sleep free battery
+rather than an inconvenience, and every wake refreshes the battery reading
+anyway.
+
+### Sources
+
+The C750 manual (v20.1.2 PDF), decoded barcode by barcode. NETUM's Android
+BLE SDK, whose `ServiceList.java` hardcodes the GATT layout and names the
+two module types (BT825 on `0xFFF0`, BT246 on `0x18F0`; the latter turned
+out to be their label printers). Feasycom's FSC-BT825 AT command reference.
+And a live connection from the bench, which is where the handles, the MTU,
+the terminator and the factory name came from -- the manual was wrong or
+silent on all four.
+

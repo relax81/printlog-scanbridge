@@ -30,9 +30,18 @@ Same loop, same broker, same backend, on the XIAO ESP32-C5 associated to a
 | | mean | n | band |
 |---|---|---|---|
 | ESP32-S3 | 179 ms | 50 | 2.4 GHz |
-| **XIAO ESP32-C5** | **161 ms** | **25** | **5 GHz** |
+| XIAO ESP32-C5 + SA1100 | 161 ms | 25 | 5 GHz |
+| **XIAO ESP32-C5 + NETUM C750** | **142 ms** | **25** | **5 GHz** |
 
-161 ms is a 10% improvement on the mean, and it is *exactly* the S3's p50. For
+161 ms is a 10% improvement on the mean, and it is *exactly* the S3's p50.
+The C750 row landed a further 19 ms lower and should not be read as the
+scanner being faster: the round trip runs from MQTT publish to verdict
+receipt and BLE is not in that path, so the C750's 15 ms connection interval
+cannot be the cause. Two 25-sample means 19 ms apart, on a network whose p90
+sits near 286 ms, is the spread. What the C750 *does* change is the leg before
+the bridge sees a byte -- its global-shutter decode is visibly quicker off a
+screen or a creased label -- which the operator feels and this number cannot
+see. For
 a part with a faster core, a newer radio and an uncontended band, that is
 close to nothing.
 

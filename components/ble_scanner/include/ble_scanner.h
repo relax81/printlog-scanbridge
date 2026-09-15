@@ -57,3 +57,8 @@ bool ble_scanner_is_linked(void);
  *   "ble=up itvl=20.00ms scans=3"
  * Always writes something. Safe from any task. */
 void ble_scanner_status(char *out, size_t len);
+
+/* Last battery reading, if the scanner reports one. Returns false when
+ * nothing has been received yet or the profile does not ask. `mv` is the
+ * cell voltage in millivolts, `pct` the scanner's own percentage. */
+bool ble_scanner_battery(int *pct, int *mv);

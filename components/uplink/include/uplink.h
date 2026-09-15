@@ -118,7 +118,9 @@ uint32_t uplink_queued(void);
  * sample costs nothing because another is along shortly.
  *
  * Caller supplies the other components' status lines, because uplink does not
- * know about them and should not start now.
+ * know about them and should not start now. battery_pct is -1 when unknown
+ * and is published as null, so a consumer never mistakes "no reading" for
+ * "flat".
  */
 void uplink_publish_health(const char *ble, const char *net,
-                           const char *ota);
+                           const char *ota, int battery_pct);

@@ -535,7 +535,9 @@ static void heartbeat_task(void *arg)
         ESP_LOGI(TAG, "alive: %s | %s | %s | %s", ble, net, up, ota);
         /* Same sample, over the network. The log line is only visible with a
          * cable attached, and this device is meant to run without one. */
-        uplink_publish_health(ble, net, ota);
+        int bat = -1;
+        ble_scanner_battery(&bat, NULL);
+        uplink_publish_health(ble, net, ota, bat);
     }
 }
 
