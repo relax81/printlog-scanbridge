@@ -96,6 +96,21 @@ config BLE_SCANNER_BATTERY
         Off for the SA1100: its write characteristic accepts anything and
         does nothing, so there is nothing to ask.
 
+config BLE_SCANNER_BATTERY_MIN_AGE_S
+    int "Only re-ask on connect if the last reading is older than (s)"
+    depends on BLE_SCANNER_BATTERY
+    default 600
+    range 0 86400
+    help
+        The scanner answers %BAT_VOL# out of the same path a barcode takes,
+        beep included -- so every query sounds like a second scan, and asking
+        on every connect made each wake from idle sound like pairing twice.
+        The C750 sleeps after a minute idle, so "on connect" is several times
+        an hour; a battery does not change that fast.
+
+        A reading younger than this is kept across reconnects instead. 0 asks
+        on every connect regardless.
+
 config BLE_SCANNER_BATTERY_INTERVAL_S
     int "Re-ask every (s) while connected"
     depends on BLE_SCANNER_BATTERY

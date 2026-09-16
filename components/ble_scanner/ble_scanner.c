@@ -94,6 +94,23 @@ static uint8_t  s_own_addr_type;
 static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static uint16_t s_tx_val_handle;   /* the scanner's command characteristic */
 
+/* Link telemetry, for the health topic. The console on the production board
+ * cannot be relied on (see the README), so the only way to learn why a
+ * scanner took eight seconds to attach is for the bridge to say so. */
+static int64_t  s_scan_us;          /* when the current scan began */
+static int64_t  s_found_us;         /* when the scanner was last seen advertising */
+static int64_t  s_linked_us;        /* when setup last completed */
+static uint32_t s_links;            /* completed setups */
+static uint32_t s_connect_fails;    /* connect attempts that did not complete */
+static uint32_t s_wait_ms;          /* scan start -> advert seen, last time.
+                                     * Includes any time the scanner spent
+                                     * asleep or powered off, so it only
+                                     * measures the bridge on a wake where the
+                                     * scanner advertised immediately. */
+static uint32_t s_setup_ms;         /* connect -> setup complete, last time */
+static uint32_t s_link_s;           /* how long the previous link lasted */
+static uint8_t  s_disc_reason;      /* HCI reason of the last disconnect */
+
 /* ------------------------------------------------------------------ */
 /* battery                                                             */
 /*
@@ -111,6 +128,19 @@ static uint16_t s_tx_val_handle;   /* the scanner's command characteristic */
 static esp_timer_handle_t s_bat_timer;
 static volatile int       s_bat_pct = -1;
 static volatile int       s_bat_mv  = -1;
+static int64_t            s_bat_when_us;   /* esp_timer time of the last reply */
+
+/* Every query costs a beep: the scanner treats its own reply as a scan. So a
+ * reading that is still fresh is kept across a reconnect rather than asked
+ * for again, and the operator hears one beep per wake, not two. */
+static bool battery_is_stale(void)
+{
+    if (s_bat_pct < 0) {
+        return true;
+    }
+    return (esp_timer_get_time() - s_bat_when_us)
+           > (int64_t)CONFIG_BLE_SCANNER_BATTERY_MIN_AGE_S * 1000000LL;
+}
 
 static void battery_ask(void)
 {
@@ -165,6 +195,7 @@ static bool battery_reply(const char *s, size_t n)
     }
     s_bat_mv = mv;
     s_bat_pct = pct;
+    s_bat_when_us = esp_timer_get_time();
     ESP_LOGI(TAG, "battery %d%% (%d mV)", pct, mv);
     return true;
 }
@@ -432,8 +463,15 @@ static int on_cccd_written(uint16_t conn, const struct ble_gatt_error *err,
         return 0;
     }
     setup_watchdog_stop();
-    ESP_LOGI(TAG, "setup complete in %lld ms",
-             (esp_timer_get_time() - s_connect_us) / 1000);
+    {
+        int64_t now = esp_timer_get_time();
+        s_setup_ms = (uint32_t)((now - s_connect_us) / 1000);
+        s_wait_ms  = (uint32_t)((s_found_us - s_scan_us) / 1000);
+        s_linked_us = now;
+        s_links++;
+    }
+    ESP_LOGI(TAG, "setup complete in %" PRIu32 " ms after %" PRIu32
+                  " ms of scanning", s_setup_ms, s_wait_ms);
     s_linked = true;
     if (s_cb.on_link_up) {
         s_cb.on_link_up();
@@ -458,8 +496,11 @@ static int on_cccd_read(uint16_t conn, const struct ble_gatt_error *err,
     ESP_LOGI(TAG, "CCCD now 0x%02x%02x -- pull the trigger", v[1], v[0]);
 #if CONFIG_BLE_SCANNER_BATTERY
     /* Only now: the reply is a notification, and asking before the CCCD is
-     * set would get an answer nobody is listening for. */
-    battery_ask();
+     * set would get an answer nobody is listening for. And only if the last
+     * reading has aged out -- see battery_is_stale(). */
+    if (battery_is_stale()) {
+        battery_ask();
+    }
     esp_timer_start_periodic(s_bat_timer,
                              (uint64_t)CONFIG_BLE_SCANNER_BATTERY_INTERVAL_S
                              * 1000000ULL);
@@ -604,6 +645,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
                  event->disc.addr.val[3], event->disc.addr.val[2],
                  event->disc.addr.val[1], event->disc.addr.val[0],
                  event->disc.rssi);
+        s_found_us = esp_timer_get_time();
         ble_gap_disc_cancel();
         /* 5 s, not the leisurely default: after a power cycle the scanner
          * has been seen advertising its name from a transient random address
@@ -621,6 +663,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
 
     case BLE_GAP_EVENT_CONNECT:
         if (event->connect.status != 0) {
+            s_connect_fails++;
             ESP_LOGW(TAG, "connect error %d; rescanning",
                      event->connect.status);
             start_scan();
@@ -653,6 +696,11 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGW(TAG, "disconnected (reason 0x%x); rescanning",
                  event->disconnect.reason);
+        s_disc_reason = (uint8_t)event->disconnect.reason;
+        if (s_linked_us) {
+            s_link_s = (uint32_t)((esp_timer_get_time() - s_linked_us) / 1000000);
+            s_linked_us = 0;
+        }
 
         s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
         s_tx_val_handle = 0;
@@ -770,6 +818,7 @@ static void start_scan(void)
         .filter_duplicates = 1,
         .passive = 0,
     };
+    s_scan_us = esp_timer_get_time();
     int rc = ble_gap_disc(s_own_addr_type, BLE_HS_FOREVER, &p,
                           gap_event_cb, NULL);
     if (rc == BLE_HS_ENOTSYNCED) {
@@ -892,11 +941,23 @@ void ble_scanner_status(char *out, size_t len)
                          d.conn_itvl * 1.25, s_scan_count);
 #if CONFIG_BLE_SCANNER_BATTERY
         if (s_bat_pct >= 0 && n > 0 && (size_t)n < len) {
-            snprintf(out + n, len - n, " bat=%d%%", s_bat_pct);
+            n += snprintf(out + n, len - n, " bat=%d%%", s_bat_pct);
         }
 #endif
+        if (n > 0 && (size_t)n < len) {
+            /* wait: how long the bridge scanned before it saw the scanner.
+             * setup: connect to subscribed. Both are "the last time". */
+            snprintf(out + n, len - n, " links=%" PRIu32 " wait=%" PRIu32
+                     "ms setup=%" PRIu32 "ms", s_links, s_wait_ms, s_setup_ms);
+        }
     } else {
-        snprintf(out, len, "ble=scanning scans=%" PRIu32, s_scan_count);
+        /* While scanning, what matters is why the last link ended and how
+         * long this scan has been going: a wait that keeps growing while the
+         * scanner is known to be advertising is the bridge's fault. */
+        snprintf(out, len, "ble=scanning scans=%" PRIu32 " links=%" PRIu32
+                 " fails=%" PRIu32 " last=%" PRIu32 "s disc=0x%02x scanning=%" PRIu32 "s",
+                 s_scan_count, s_links, s_connect_fails, s_link_s, s_disc_reason,
+                 (uint32_t)((esp_timer_get_time() - s_scan_us) / 1000000));
     }
 }
 

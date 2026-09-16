@@ -836,7 +836,8 @@ uint32_t uplink_queued(void)
 }
 
 void uplink_publish_health(const char *ble, const char *net,
-                           const char *ota, int battery_pct)
+                           const char *ota, int battery_pct, int bridge_mv,
+                           const char *bridge_bat)
 {
     if (!s_enabled || !s_up) {
         return;   /* nothing to publish it over; the next sample will do */
@@ -846,7 +847,7 @@ void uplink_publish_health(const char *ble, const char *net,
      * runs at priority 1 with the tightest budget of anything here (measured
      * 1532 bytes free of 3072) and already carries three status buffers. */
     static char mqtt[96];
-    static char buf[416];
+    static char buf[512];
 
     uplink_status(mqtt, sizeof(mqtt));
 
@@ -857,16 +858,22 @@ void uplink_publish_health(const char *ble, const char *net,
      * in unescaped. If a component ever starts formatting arbitrary text into
      * one, it needs json_escape() above. */
     char bat[12] = "null";   /* "null", or 0-100; sized for any int so -Wformat-truncation is satisfied */
+    char brd[12] = "null";
     if (battery_pct >= 0) {
         snprintf(bat, sizeof(bat), "%d", battery_pct);
+    }
+    if (bridge_mv >= 0) {
+        snprintf(brd, sizeof(brd), "%d", bridge_mv);
     }
     int n = snprintf(buf, sizeof(buf),
                      "{\"id\":\"%s\",\"uptime_ms\":%llu,"
                      "\"ble\":\"%s\",\"wifi\":\"%s\",\"mqtt\":\"%s\","
-                     "\"ota\":\"%s\",\"battery_pct\":%s,"
+                     "\"ota\":\"%s\",\"battery_pct\":%s,\"bridge_mv\":%s,"
+                     "\"bridge_bat\":\"%s\","
                      "\"verdicts\":%" PRIu32 ",\"verdict_avg_ms\":%" PRIu32 "}",
                      s_id, (unsigned long long)(esp_timer_get_time() / 1000),
-                     ble ? ble : "", net ? net : "", mqtt, ota ? ota : "", bat,
+                     ble ? ble : "", net ? net : "", mqtt, ota ? ota : "", bat, brd,
+                     bridge_bat ? bridge_bat : "",
                      s_verdicts, avg);
     if (n <= 0 || (size_t)n >= sizeof(buf)) {
         return;   /* truncated JSON is worse than no sample */

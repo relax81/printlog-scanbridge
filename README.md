@@ -175,11 +175,30 @@ Every 20 s the device publishes the same line its heartbeat logs:
 
 ```json
 {"id":"scanbridge-a1b2c3","uptime_ms":860843,
- "ble":"ble=up itvl=20.00ms scans=33",
+ "ble":"ble=up itvl=15.00ms scans=33 bat=61% links=4 wait=210ms setup=700ms",
  "wifi":"wifi=up rssi=-43 ch=153 drops=0 roams=0",
  "mqtt":"mqtt=up sent=33 queued=0 verdicts=25 avg=161ms",
+ "ota":"ota=idle",
+ "battery_pct":61,
+ "bridge_mv":3964,"bridge_bat":"ok",
  "verdicts":25,"verdict_avg_ms":161}
 ```
+
+Two batteries, deliberately distinguished. `battery_pct` is the **scanner's**, as
+the scanner reports it (null until it has been asked). `bridge_mv` is **this
+board's** cell, read through the XIAO's divider and calibrated -- the one that
+matters on a floor, since a bridge going flat is a bridge that vanishes from the
+broker with every scan after it unanswered. `bridge_bat` says why the number is
+what it is: `ok`, `raw:no-efuse-cal` if the silicon lacks calibration data and
+the reading is nominal, or the init step that failed.
+
+The `ble` line also carries link telemetry, because the console on this board
+cannot be relied on and "why did the scanner take eight seconds to attach" has
+to be answerable from the broker: `wait` is how long the bridge scanned before
+it saw the scanner advertise (including any time the scanner spent asleep, so
+it only measures the bridge on a wake), `setup` is connect to subscribed, and
+while detached the line shows `fails`, how long the last link lasted and the
+HCI reason it ended.
 
 QoS 0 and **not** retained, unlike `status`. Presence is a fact worth keeping
 for a late subscriber; health is true for twenty seconds, and a retained copy

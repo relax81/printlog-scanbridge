@@ -25,6 +25,7 @@
 #include "led_strip.h"
 #include "nvs_flash.h"
 
+#include "battery.h"
 #include "ble_scanner.h"
 #include "netlink.h"
 #include "updater.h"
@@ -527,17 +528,18 @@ static void heartbeat_task(void *arg)
     (void)arg;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(20000));
-        char ble[64], net[80], up[80], ota[32];
+        char ble[128], net[80], up[80], ota[32];
         ble_scanner_status(ble, sizeof(ble));
         netlink_status(net, sizeof(net));
         uplink_status(up, sizeof(up));
         updater_status(ota, sizeof(ota));
-        ESP_LOGI(TAG, "alive: %s | %s | %s | %s", ble, net, up, ota);
         /* Same sample, over the network. The log line is only visible with a
          * cable attached, and this device is meant to run without one. */
         int bat = -1;
         ble_scanner_battery(&bat, NULL);
-        uplink_publish_health(ble, net, ota, bat);
+        int vbat = battery_read_mv();
+        ESP_LOGI(TAG, "alive: %s | %s | %s | %s | vbat=%dmV", ble, net, up, ota, vbat);
+        uplink_publish_health(ble, net, ota, bat, vbat, battery_status());
     }
 }
 
@@ -553,6 +555,7 @@ void app_main(void)
 
     led_init();
     wifi_lamp_init();
+    battery_init();
 
     /* Created here rather than in led_init(): its callback is the feedback
      * state machine, which is defined further down and needs the LED

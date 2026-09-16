@@ -1,0 +1,46 @@
+menu "Bridge battery"
+
+config BATTERY_SENSE
+    bool "Measure the bridge's own battery"
+    default y
+    help
+        The XIAO ESP32-C5 puts a 2x100k divider across BAT+ behind a load
+        switch, so the cell can be read without bleeding it: the divider is
+        only connected while a reading is taken. Off, and health reports the
+        bridge voltage as null.
+
+config BATTERY_ADC_GPIO
+    int "Divider output GPIO (ADC)"
+    depends on BATTERY_SENSE
+    default 6
+    range 0 28
+    help
+        GPIO6 = ADC1 channel 5 on the XIAO ESP32-C5. The channel is derived
+        from the GPIO at init rather than hardcoded.
+
+config BATTERY_EN_GPIO
+    int "Divider enable GPIO"
+    depends on BATTERY_SENSE
+    default 26
+    range 0 28
+    help
+        Drives the TPS22916 load switch that connects the divider. High only
+        for the few milliseconds of a reading; a 200k divider left across a
+        LiPo is ~20 uA forever, which is not nothing on a device that sleeps.
+
+config BATTERY_DIVIDER_X100
+    int "Divider ratio x100 (cell volts per ADC volt)"
+    depends on BATTERY_SENSE
+    default 200
+    range 100 1000
+    help
+        Two equal resistors halve the cell voltage, so the ADC sees V/2 and
+        the ratio is 2.00. Expressed x100 because Kconfig has no floats.
+
+config BATTERY_SAMPLES
+    int "Samples averaged per reading"
+    depends on BATTERY_SENSE
+    default 16
+    range 1 64
+
+endmenu

@@ -256,6 +256,37 @@ the bridge's `scanbridge-1f4688` and the label printers' `Y813BT-EAFF`, stays
 under the advertising-packet budget, and lets the firmware match on the
 `C750` prefix while health shows which unit attached.
 
+### A slow, double-beeping attach means it remembers someone else
+
+After the C750 had been connected from the desk a few times during
+characterisation, it started taking up to nine seconds to attach to the
+bridge, sometimes quickly and sometimes not, and made two pairing sounds each
+time instead of one. Measured from the desk: the scanner began advertising
+promptly at ~190 ms intervals and then sat there for nine seconds before the
+bridge took it. Measured from the bridge, over the health topic: `fails=0`
+across every attach and setup in 700-800 ms, so the bridge was never chasing
+a ghost and never slow once it saw the scanner.
+
+The cause is the module's, and it is default behaviour: Feasycom's
+`AT+AUTOCONN` (default 3) makes the FSC-BT825 **attempt to reconnect to its
+last host after power on** before advertising to anyone else. The last host
+was the desk. Three attempts at a laptop that was not listening, then
+advertise, then the bridge connects -- the wait, the variability, and the
+second sound, all from one setting.
+
+`%%ALL-CH` clears the memory and fixes it until the next time something else
+connects to the scanner directly -- which is exactly what a technician's
+laptop will do on a floor. The robust fix is `AT+AUTOCONN=0`, then a power
+cycle: the bridge is always scanning, so the scanner gains nothing from
+remembering anyone, and an undirected advertisement is caught in well under a
+second every time.
+
+The SA1100 did the same during its own development for the same reason. It
+had been connected from the desk for every HCI capture in this document.
+
+**Rule for the bench:** if you connect to a scanner from anything other than
+the bridge, clear its pairing memory before handing it back.
+
 ### What the write characteristic can do
 
 On the SA1100 the write characteristic accepts bytes and does nothing. On the
@@ -271,10 +302,17 @@ from the bridge that were not before. From NETUM's Android BLE SDK
 | `$SW#VER` | firmware version |
 | `%#NORMD` / `%#INVMD` | normal vs store-and-forward mode |
 
-`%BAT_VOL#` is sent on every connect and every five minutes after. The reply
-comes back on the notify characteristic as `BAT_VOL=3.82V 61%` -- in the same
-stream as barcodes, which is why it is filtered by prefix before the scan
-path sees it. It reaches the health topic as `battery_pct`.
+`%BAT_VOL#` is sent on connect when the last reading is more than ten minutes
+old, and every five minutes during a long session. The reply comes back on the
+notify characteristic as `BAT_VOL=3.82V 61%` -- in the same stream as
+barcodes, which is why it is filtered by prefix before the scan path sees it.
+It reaches the health topic as `battery_pct`.
+
+**Every query costs a beep.** The scanner treats its own reply as a scan and
+plays the good-read tone for it, so a query on every connect made each wake
+from idle sound like the scanner pairing twice. That is why the ten-minute
+floor exists: a battery does not change between one trigger pull and the
+next, and the operator should hear one beep per wake.
 
 Idle sleep is left on deliberately. The scanner reattaches within a couple of
 seconds of a trigger pull, which makes the one-minute sleep free battery
