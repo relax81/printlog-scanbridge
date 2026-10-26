@@ -1,0 +1,84 @@
+# MQTT protocol
+
+What the device publishes on `health`, what a verdict looks like, and the one rule a backend must follow. The topic list is in the [README](../README.md#topics).
+
+## Health is on the network, not the console
+
+Every 20 s the device publishes the same line its heartbeat logs:
+
+```json
+{"id":"scanbridge-a1b2c3","uptime_ms":860843,
+ "ble":"ble=up itvl=15.00ms scans=33 bat=61% links=4 wait=210ms setup=700ms",
+ "wifi":"wifi=up rssi=-43 ch=153 drops=0 roams=0",
+ "mqtt":"mqtt=up sent=33 queued=0 verdicts=25 avg=161ms",
+ "ota":"ota=idle",
+ "battery_pct":61,
+ "bridge_mv":3964,"bridge_bat":"ok",
+ "verdicts":25,"verdict_avg_ms":161}
+```
+
+Two batteries, deliberately distinguished. `battery_pct` is the **scanner's**, as
+the scanner reports it (null until it has been asked). `bridge_mv` is **this
+board's** cell, read through the XIAO's divider and calibrated -- the one that
+matters on a floor, since a bridge going flat is a bridge that vanishes from the
+broker with every scan after it unanswered. `bridge_bat` says why the number is
+what it is: `ok`, `raw:no-efuse-cal` if the silicon lacks calibration data and
+the reading is nominal, or the init step that failed.
+
+The `ble` line also carries link telemetry, because the console on this board
+cannot be relied on and "why did the scanner take eight seconds to attach" has
+to be answerable from the broker: `wait` is how long the bridge scanned before
+it saw the scanner advertise (including any time the scanner spent asleep, so
+it only measures the bridge on a wake), `setup` is connect to subscribed, and
+while detached the line shows `fails`, how long the last link lasted and the
+HCI reason it ended.
+
+QoS 0 and **not** retained, unlike `status`. Presence is a fact worth keeping
+for a late subscriber; health is true for twenty seconds, and a retained copy
+would go on asserting a round trip measured hours ago.
+
+This exists because the heartbeat used to be a log line only, which is a
+console-shaped assumption in a device meant to run with nothing plugged into
+it. The verdict round trip is measured here.
+
+## The verdict is an LED command
+
+The reply is a rendering instruction, not a judgement:
+
+```json
+{"seq":100,"color":"#00c800","brightness":40,"blink":1,"sustain":800}
+```
+
+| field | meaning | absent |
+|---|---|---|
+| `color` | `#RRGGBB` | amber |
+| `brightness` | 0–100 percent | 40 |
+| `blink` | on/off pulses before settling | 0 |
+| `sustain` | ms to hold after blinking; **0 = until the next scan** | 0 |
+
+**The firmware has no opinion about what any of it means.** Green for good and
+latched red for bad are conventions the backend picks, so changing them is a
+restart of a host tool rather than a reflash. That is the whole reason the
+protocol looks like this; see [decisions.md](decisions.md).
+
+Every field is clamped, and a verdict that would render as darkness is
+refused: a dark device is how a dead one looks, and those must not be
+confusable. An unreadable verdict shows amber and latches: it must resemble
+neither approval nor a clean rejection.
+
+MQTT 5, for request/response (the verdict is matched to its scan by the
+protocol, not by parsing a payload), will-delay, and message expiry. The
+reasoning is in [decisions.md](decisions.md).
+
+## Only one backend at a time
+
+Every backend subscribes to `scanbridge/+/scan` and answers what it hears, so
+two running at once both reply and the device shows whichever landed last.
+This is not theoretical. It bit twice during development, once as a forgotten
+process answering from a warm cache and producing a green where an amber was
+expected, and it looks exactly like a firmware bug.
+
+The firmware cannot help here: it renders the verdict it is given and has no
+way to know two arrived. Preventing it is the backend's job, and the pattern
+that works is for a backend to answer only devices it has claimed rather than
+everything on the topic.

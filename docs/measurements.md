@@ -65,7 +65,7 @@ unmeasured. Adding min/max to the health payload is the next step.
 
 **Method note.** Taken over MQTT, not the console: `scanbridge/<id>/health`
 carries `verdicts` and `verdict_avg_ms` every 20 s. The console was unavailable
-for the whole of this session -- esp-idf#18996, see the C5 notes in the README
+for the whole of this session -- esp-idf#18996, see the C5 notes in [serial.md](serial.md)
 -- which is what prompted putting health on the network, and is the argument
 for having done it. The console is recoverable by resetting the board by hand,
 but a measurement that depends on nobody having reset it the wrong way is not
