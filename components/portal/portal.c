@@ -284,6 +284,11 @@ static esp_err_t h_get_config(httpd_req_t *req)
     cJSON_AddNumberToObject(o, "lamp", c->lamp_gpio);
     cJSON_AddBoolToObject(o, "lamp_low", c->lamp_active_low);
     cJSON_AddBoolToObject(o, "ui_pass_set", c->ui_pass[0] != 0);
+    cJSON_AddBoolToObject(o, "buzzer_on", c->buzzer_on);
+    cJSON_AddNumberToObject(o, "buzzer_pattern", c->buzzer_pattern);
+    cJSON_AddNumberToObject(o, "buzzer_freq", c->buzzer_freq);
+    cJSON_AddNumberToObject(o, "buzzer_vol", c->buzzer_vol);
+    cJSON_AddBoolToObject(o, "buzzer_undelivered", c->buzzer_undelivered);
     return send_json(req, o);
 }
 
@@ -479,6 +484,11 @@ static esp_err_t h_post_config(httpd_req_t *req)
     take_int(in, "lamp", &c.lamp_gpio);
     take_bool(in, "rgb", &c.led_rgb);
     take_bool(in, "lamp_low", &c.lamp_active_low);
+    take_bool(in, "buzzer_on", &c.buzzer_on);
+    take_int(in, "buzzer_pattern", &c.buzzer_pattern);
+    take_int(in, "buzzer_freq", &c.buzzer_freq);
+    take_int(in, "buzzer_vol", &c.buzzer_vol);
+    take_bool(in, "buzzer_undelivered", &c.buzzer_undelivered);
     take_str(in, "ui_pass", c.ui_pass, sizeof(c.ui_pass));
     {
         bool clear = false;
@@ -598,7 +608,14 @@ static esp_err_t h_test(httpd_req_t *req)
         const cJSON *col = cJSON_GetObjectItemCaseSensitive(in, "color");
         if (cJSON_IsString(w) && strcmp(w->valuestring, "beep") == 0 &&
             s_cb.test_beep) {
-            s_cb.test_beep();
+            int pat = 2, freq = 1000, vol = 2;
+            take_int(in, "pattern", &pat);
+            take_int(in, "freq", &freq);
+            take_int(in, "vol", &vol);
+            if (pat >= 0 && pat <= 3 && freq >= 200 && freq <= 8000 &&
+                vol >= 0 && vol <= 2) {
+                s_cb.test_beep(pat, freq, vol);
+            }
         } else if (cJSON_IsString(w) && strcmp(w->valuestring, "led") == 0 &&
                    cJSON_IsString(col) && s_cb.test_led) {
             const char *n = col->valuestring;

@@ -87,6 +87,16 @@ button.okf{background:var(--ok)!important;color:#fff!important;border-color:var(
 <div class="row"><div><label data-i="WiFi lamp (plain LED)"></label><input id="lamp" type="number" min="-1" max="48"></div>
 <div><label data-i="Lamp wiring"></label><select id="low"><option value="0">active high</option><option value="1">active low</option></select></div></div>
 
+<h2 data-i="Buzzer sound"></h2>
+<label class="ck"><input id="bon" type="checkbox"> <span data-i="Buzzer on"></span></label>
+<div class="mut" data-i="It only sounds for errors. The scanner confirms a good scan by itself."></div>
+<div class="row"><div><label data-i="Error sound"></label><select id="bpat"><option value="0" data-i="Short"></option><option value="1" data-i="Double"></option><option value="2" data-i="Triple"></option><option value="3" data-i="Falling"></option></select></div>
+<div><label data-i="Volume"></label><select id="bvol"><option value="0" data-i="Quiet"></option><option value="1" data-i="Medium"></option><option value="2" data-i="Loud"></option></select></div></div>
+<label><span data-i="Pitch"></span> <small id="bfv"></small></label><input id="bfreq" type="range" min="500" max="4000" step="100" oninput="$('bfv').textContent=this.value+' Hz'">
+<label class="ck"><input id="bund" type="checkbox"> <span data-i="Also beep when a scan cannot be delivered (no WiFi or MQTT)"></span></label>
+<button class="s" onclick="fb(this,()=>t('beep'))" data-i="Listen"></button>
+<div class="mut" data-i="Listen plays right away, without saving."></div>
+
 <h2 data-i="Setup page password"></h2><small id="upw"></small>
 <label data-i="Password for this page (empty = none)"></label><input id="uipass" type="password" autocomplete="new-password" data-ph="leave empty to keep">
 <label class="ck"><input id="uiclr" type="checkbox"> <span data-i="Remove the password"></span></label>
@@ -99,7 +109,7 @@ button.okf{background:var(--ok)!important;color:#fff!important;border-color:var(
 <script>
 const $=i=>document.getElementById(i);
 const D={de:{
-'Overview':'Übersicht','Log':'Log','Settings':'Einstellungen','Scanner':'Scanner','Scans since start':'Scans seit Start','Address':'Adresse','Reconnects':'Verbindungsabbrüche','Device':'Gerät','Running for':'Läuft seit','Free memory':'Freier Speicher','Firmware':'Firmware','Setup hotspot':'Einrichtungs-WLAN','Try it':'Ausprobieren','Plays on the pins that are saved.':'Nutzt die gespeicherten Pins.','Beep':'Piepton','Red':'Rot','Green':'Grün','Blue':'Blau',
+'Overview':'Übersicht','Buzzer sound':'Buzzer-Ton','Buzzer on':'Buzzer an','It only sounds for errors. The scanner confirms a good scan by itself.':'Er piept nur bei Fehlern. Einen guten Scan bestätigt der Scanner selbst.','Error sound':'Fehlerton','Short':'Kurz','Double':'Doppelt','Triple':'Dreifach','Falling':'Absteigend','Volume':'Lautstärke','Quiet':'Leise','Medium':'Mittel','Loud':'Laut','Pitch':'Tonhöhe','Also beep when a scan cannot be delivered (no WiFi or MQTT)':'Auch piepen, wenn ein Scan nicht zugestellt werden kann (kein WLAN oder MQTT)','Listen':'Anhören','Listen plays right away, without saving.':'Anhören spielt sofort, ohne zu speichern.','Log':'Log','Settings':'Einstellungen','Scanner':'Scanner','Scans since start':'Scans seit Start','Address':'Adresse','Reconnects':'Verbindungsabbrüche','Device':'Gerät','Running for':'Läuft seit','Free memory':'Freier Speicher','Firmware':'Firmware','Setup hotspot':'Einrichtungs-WLAN','Try it':'Ausprobieren','Plays on the pins that are saved.':'Nutzt die gespeicherten Pins.','Beep':'Piepton','Red':'Rot','Green':'Grün','Blue':'Blau',
 'Nothing yet. Scans and connection changes show up here.':'Noch nichts. Scans und Verbindungswechsel erscheinen hier.','Only the last 40 events are kept, in memory, and they are gone after a restart.':'Es werden nur die letzten 40 Ereignisse im Speicher gehalten; nach einem Neustart sind sie weg.',
 'Network name (2.4 GHz)':'WLAN-Name (2,4 GHz)','Scan for networks':'Netzwerke suchen','Password':'Passwort','Broker address':'Broker-Adresse','User':'Benutzer','Pins':'Pins','GPIO number, -1 = not fitted. Applies after saving.':'GPIO-Nummer, -1 = nicht verbaut. Gilt nach dem Speichern.','Status LED (WS2812)':'Status-LED (WS2812)','Colour order':'Farbreihenfolge',
 'Onboard LED: GPIO 48 on most ESP32-S3 boards, 38 on DevKitC-1 v1.1. On some boards the solder bridge marked RGB must be closed first. Wrong colours? Switch the order.':'Onboard-LED: GPIO 48 bei den meisten ESP32-S3-Boards, 38 beim DevKitC-1 v1.1. Bei manchen Boards muss erst die Lötbrücke „RGB“ geschlossen werden. Falsche Farben? Reihenfolge umstellen.',
@@ -161,12 +171,13 @@ async function poll(){
  try{if(cur=='ov')render(await j('/api/status'));else if(cur=='lg')renderLog(await j('/api/log'));}catch(e){}
  if(cur!='se')timer=setTimeout(poll,cur=='lg'?2500:3000);
 }
-async function t(what,color){try{const r=await post('/api/test',{what,color});return r.ok!==false;}catch(e){msg(tr('Test failed'),'err');return false;}}
+async function t(what,color){try{const r=await post('/api/test',{what,color,pattern:+$('bpat').value,freq:+$('bfreq').value,vol:+$('bvol').value});return r.ok!==false;}catch(e){msg(tr('Test failed'),'err');return false;}}
 async function load(){
  const c=await j('/api/config');
  for(const k of['ssid','uri','muser','led','led2','buzzer','lamp'])$(k).value=c[k];
  $('rgb').value=c.rgb?1:0;$('low').value=c.lamp_low?1:0;
  $('wp').textContent=c.wifi_pass_set?tr('(one is saved)'):'';$('mp').textContent=c.mqtt_pass_set?tr('(one is saved)'):'';
+ $('bon').checked=c.buzzer_on;$('bund').checked=c.buzzer_undelivered;$('bpat').value=c.buzzer_pattern;$('bvol').value=c.buzzer_vol;$('bfreq').value=c.buzzer_freq;$('bfv').textContent=c.buzzer_freq+' Hz';
  $('upw').textContent=c.ui_pass_set?tr('(set)'):tr('(none)');
 }
 function render_nets(l){const b=$('nets');b.textContent='';l.forEach(n=>{const e=document.createElement('button');e.type='button';e.textContent=n.ssid;const sm=document.createElement('small');sm.textContent=n.rssi+' dBm';e.appendChild(sm);e.onclick=()=>{$('ssid').value=n.ssid;$('wpass').focus();};b.appendChild(e);});}
@@ -183,7 +194,8 @@ async function scan(fresh){
 async function save(){
  const b={ssid:$('ssid').value,uri:$('uri').value,muser:$('muser').value,
   led:+$('led').value,led2:+$('led2').value,buzzer:+$('buzzer').value,lamp:+$('lamp').value,
-  rgb:$('rgb').value==='1',lamp_low:$('low').value==='1'};
+  rgb:$('rgb').value==='1',lamp_low:$('low').value==='1',
+  buzzer_on:$('bon').checked,buzzer_undelivered:$('bund').checked,buzzer_pattern:+$('bpat').value,buzzer_vol:+$('bvol').value,buzzer_freq:+$('bfreq').value};
  if($('wpass').value)b.wifi_pass=$('wpass').value;
  if($('mpass').value)b.mqtt_pass=$('mpass').value;
  if($('uipass').value)b.ui_pass=$('uipass').value;

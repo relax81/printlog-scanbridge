@@ -20,6 +20,8 @@ typedef struct {
     uint16_t on_ms;
     uint16_t off_ms;
     uint8_t  count;
+    uint8_t  duty;       /* of 255 */
+    bool     falling;    /* each repeat 20% lower than the one before */
 } beep_t;
 
 static QueueHandle_t s_queue;
@@ -30,10 +32,10 @@ bool buzzer_available(void)
     return s_ok;
 }
 
-static void tone_on(uint32_t freq)
+static void tone_on(uint32_t freq, uint32_t duty)
 {
     ledc_set_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_0, freq);
-    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 128);   /* 50% of 8 bit */
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, duty);
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
 }
 
@@ -51,8 +53,15 @@ static void buzzer_task(void *arg)
         if (xQueueReceive(s_queue, &b, portMAX_DELAY) != pdTRUE) {
             continue;
         }
+        uint32_t f = b.freq_hz;
         for (uint8_t i = 0; i < b.count; i++) {
-            tone_on(b.freq_hz);
+            tone_on(f, b.duty);
+            if (b.falling) {
+                f = f * 4 / 5;
+                if (f < 200) {
+                    f = 200;
+                }
+            }
             vTaskDelay(pdMS_TO_TICKS(b.on_ms));
             tone_off();
             if (i + 1 < b.count && b.off_ms > 0) {
@@ -99,6 +108,41 @@ void buzzer_init(void)
     ESP_LOGI(TAG, "buzzer on GPIO%d", BUZZER_GPIO);
 }
 
+/* Volume on a passive piezo is the PWM duty: 50% is loudest, below that it
+ * gets quieter. Three coarse steps are all anyone can tell apart. */
+static uint8_t duty_for(int vol)
+{
+    return vol <= 0 ? 40 : (vol == 1 ? 85 : 128);
+}
+
+static bool queue_pattern(int pattern, int freq, int vol)
+{
+    if (!s_ok) {
+        return false;
+    }
+    beep_t b = { .freq_hz = (uint16_t)freq, .duty = duty_for(vol) };
+    switch (pattern) {
+    case 0:  b.on_ms = 400; b.off_ms = 0;   b.count = 1; break;
+    case 1:  b.on_ms = 180; b.off_ms = 120; b.count = 2; break;
+    case 3:  b.on_ms = 150; b.off_ms = 60;  b.count = 3; b.falling = true; break;
+    default: b.on_ms = 180; b.off_ms = 120; b.count = 3; break;
+    }
+    return xQueueSend(s_queue, &b, 0) == pdTRUE;
+}
+
+void buzzer_play_error(void)
+{
+    if (devcfg()->buzzer_on) {
+        queue_pattern(devcfg()->buzzer_pattern, devcfg()->buzzer_freq,
+                      devcfg()->buzzer_vol);
+    }
+}
+
+void buzzer_preview(int pattern, int freq, int vol)
+{
+    queue_pattern(pattern, freq, vol);   /* plays even when switched off */
+}
+
 void buzzer_play(uint16_t freq_hz, uint16_t on_ms, uint16_t off_ms,
                  uint8_t count)
 {
@@ -110,7 +154,11 @@ void buzzer_play(uint16_t freq_hz, uint16_t on_ms, uint16_t off_ms,
         .on_ms   = on_ms < 10 ? 10 : (on_ms > BUZZER_MAX_MS ? BUZZER_MAX_MS : on_ms),
         .off_ms  = off_ms > BUZZER_MAX_MS ? BUZZER_MAX_MS : off_ms,
         .count   = count < 1 ? 1 : (count > BUZZER_MAX_CNT ? BUZZER_MAX_CNT : count),
+        .duty    = duty_for(devcfg()->buzzer_vol),
     };
+    if (!devcfg()->buzzer_on) {
+        return;
+    }
     if (xQueueSend(s_queue, &b, 0) != pdTRUE) {
         ESP_LOGW(TAG, "buzzer busy; beep dropped");
     }

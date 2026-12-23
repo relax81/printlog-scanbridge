@@ -548,11 +548,11 @@ static bool parse_beep(const cJSON *b, uplink_beep_t *out)
     if (cJSON_IsString(b)) {
         const char *n = b->valuestring;
         if (strcmp(n, "error") == 0) {
-            v = (uplink_beep_t){ 1000, 300, 150, 3 };
+            v = (uplink_beep_t){ 1000, 300, 150, 3, 1 };
         } else if (strcmp(n, "warn") == 0) {
-            v = (uplink_beep_t){ 1800, 200, 120, 2 };
+            v = (uplink_beep_t){ 1800, 200, 120, 2, 0 };
         } else if (strcmp(n, "info") == 0) {
-            v = (uplink_beep_t){ 2500, 80, 0, 1 };
+            v = (uplink_beep_t){ 2500, 80, 0, 1, 0 };
         } else {
             return false;
         }

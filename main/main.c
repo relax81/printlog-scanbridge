@@ -397,10 +397,16 @@ static void on_scan(const char *code, size_t len)
     case UPLINK_HELD:
         ESP_LOGW(TAG, "scan held -- no uplink, no verdict until it returns");
         LED_HELD();
+        if (devcfg()->buzzer_undelivered) {
+            buzzer_play_error();
+        }
         break;
     case UPLINK_DROPPED:
         ESP_LOGE(TAG, "SCAN LOST -- rescan it");
         LED_LOST();
+        if (devcfg()->buzzer_undelivered) {
+            buzzer_play_error();
+        }
         break;
     }
 }
@@ -545,7 +551,11 @@ static void on_ota_request(const char *url, const char *sha256)
 /* esp-mqtt event task: buzzer_play() only queues and returns. */
 static void on_beep_request(const uplink_beep_t *b)
 {
-    buzzer_play(b->freq_hz, b->on_ms, b->off_ms, b->count);
+    if (b->preset == 1) {
+        buzzer_play_error();    /* "error" = whatever was chosen on the page */
+    } else {
+        buzzer_play(b->freq_hz, b->on_ms, b->off_ms, b->count);
+    }
 }
 
 static const uplink_callbacks_t s_uplink_cb = {
@@ -569,9 +579,9 @@ static const uplink_callbacks_t s_uplink_cb = {
 #define SETUP_CLEAR_PW_MS    10000
 #define SETUP_NO_WIFI_S      120
 
-static void setup_test_beep(void)
+static void setup_test_beep(int pattern, int freq, int vol)
 {
-    buzzer_play(2000, 150, 100, 2);
+    buzzer_preview(pattern, freq, vol);
 }
 
 static void setup_test_led(uint8_t r, uint8_t g, uint8_t b)

@@ -30,7 +30,7 @@ enum { PORTAL_EV_INFO, PORTAL_EV_SCAN, PORTAL_EV_OK, PORTAL_EV_WARN, PORTAL_EV_E
 
 typedef struct {
     /* Called on the HTTP server task. Both must return quickly. */
-    void (*test_beep)(void);
+    void (*test_beep)(int pattern, int freq, int vol);
     void (*test_led)(uint8_t r, uint8_t g, uint8_t b);
     void (*status)(portal_status_t *out);
 } portal_callbacks_t;
