@@ -18,6 +18,7 @@
 
 #include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -556,6 +557,7 @@ static const uplink_callbacks_t s_uplink_cb = {
  * it is not left running on a device that works.
  */
 #define SETUP_HOLD_MS        3000
+#define SETUP_CLEAR_PW_MS    10000
 #define SETUP_NO_WIFI_S      120
 
 static void setup_test_beep(void)
@@ -568,9 +570,19 @@ static void setup_test_led(uint8_t r, uint8_t g, uint8_t b)
     led_flash_us(r, g, b, 1000 * 1000);     /* long enough to look at */
 }
 
+static void setup_status(char *wifi, char *mqtt, char *scanner, size_t len)
+{
+    char buf[128];
+    netlink_status(wifi, 96);
+    uplink_status(mqtt, 96);
+    ble_scanner_status(buf, sizeof(buf));
+    strlcpy(scanner, buf, len);
+}
+
 static const portal_callbacks_t s_portal_cb = {
     .test_beep = setup_test_beep,
     .test_led = setup_test_led,
+    .status = setup_status,
 };
 
 static void open_setup(const char *why)
@@ -579,7 +591,7 @@ static void open_setup(const char *why)
         return;
     }
     ESP_LOGW(TAG, "opening the setup page (%s)", why);
-    portal_start(&s_portal_cb);
+    portal_start();
     led_flash_us(60, 0, 60, 1500 * 1000);
 }
 
@@ -605,6 +617,15 @@ static void setup_task(void *arg)
             held_ms += 100;
             if (held_ms == SETUP_HOLD_MS) {
                 open_setup("BOOT button held");
+            } else if (held_ms == SETUP_CLEAR_PW_MS && devcfg()->ui_pass[0]) {
+                /* Forgotten page password: physical access is the recovery. */
+                devcfg_t c = *devcfg();
+                c.ui_pass[0] = 0;
+                devcfg_save(&c);
+                ESP_LOGW(TAG, "setup page password cleared, restarting");
+                led_flash_us(60, 0, 60, 800 * 1000);
+                vTaskDelay(pdMS_TO_TICKS(900));
+                esp_restart();
             }
         } else {
             held_ms = 0;
@@ -685,6 +706,7 @@ void app_main(void)
     updater_init(&s_updater_cb);
 
     netlink_start();
+    portal_init(&s_portal_cb);
     if (strlen(devcfg()->wifi_ssid) == 0) {
         open_setup("no WiFi configured");
     }

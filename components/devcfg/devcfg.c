@@ -68,6 +68,7 @@ void devcfg_load(void)
     get_str(h, "uri", s_cfg.mqtt_uri, sizeof(s_cfg.mqtt_uri));
     get_str(h, "muser", s_cfg.mqtt_user, sizeof(s_cfg.mqtt_user));
     get_str(h, "mpass", s_cfg.mqtt_pass, sizeof(s_cfg.mqtt_pass));
+    get_str(h, "uipass", s_cfg.ui_pass, sizeof(s_cfg.ui_pass));
     get_int(h, "led", &s_cfg.led_gpio);
     get_int(h, "led2", &s_cfg.led2_gpio);
     get_int(h, "buzzer", &s_cfg.buzzer_gpio);
@@ -120,6 +121,7 @@ bool devcfg_save(const devcfg_t *c)
         nvs_set_str(h, "uri", c->mqtt_uri) == ESP_OK &&
         nvs_set_str(h, "muser", c->mqtt_user) == ESP_OK &&
         nvs_set_str(h, "mpass", c->mqtt_pass) == ESP_OK &&
+        nvs_set_str(h, "uipass", c->ui_pass) == ESP_OK &&
         nvs_set_i32(h, "led", c->led_gpio) == ESP_OK &&
         nvs_set_i32(h, "led2", c->led2_gpio) == ESP_OK &&
         nvs_set_i32(h, "buzzer", c->buzzer_gpio) == ESP_OK &&
