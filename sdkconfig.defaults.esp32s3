@@ -1,0 +1,20 @@
+# ESP32-S3-DevKitC-1 and compatible boards (N16R8, two USB-C ports).
+#
+# Everything here is only a default: the setup page stores the real pins on
+# the device.
+
+# Log on the UART/COM port, the one a USB-serial chip serves and the only one
+# reachable on a closed case. The native USB port stays free for flashing.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=n
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+
+# Onboard WS2812: GPIO38 on board v1.1 (GPIO48 on v1.0). The "RGB" solder
+# bridge next to it must be closed for it to light.
+CONFIG_SCANBRIDGE_LED_GPIO=38
+CONFIG_SCANBRIDGE_LED_ORDER_GRB=y
+
+# Piezo through a transistor.
+CONFIG_SCANBRIDGE_BUZZER_GPIO=4
+
+# No plain LED to use as a WiFi lamp; the pixel does that job.
+CONFIG_SCANBRIDGE_WIFI_LAMP=n
