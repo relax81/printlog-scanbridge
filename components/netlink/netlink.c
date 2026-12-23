@@ -1,5 +1,7 @@
 #include "netlink.h"
 
+#include "devcfg.h"
+
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
@@ -262,7 +264,7 @@ static const char *reason_hint(uint8_t reason)
 static bool pick_best_ap(wifi_ap_record_t *best)
 {
     wifi_scan_config_t sc = {
-        .ssid = (uint8_t *)CONFIG_NETLINK_SSID,
+        .ssid = (uint8_t *)devcfg()->wifi_ssid,
         .scan_type = WIFI_SCAN_TYPE_ACTIVE,
         /* Beacons come every ~100 ms. Dwelling for less than that risks
          * missing an AP entirely, which is how a "strongest AP" search
@@ -288,7 +290,7 @@ static bool pick_best_ap(wifi_ap_record_t *best)
 
     int found = -1;
     for (uint16_t i = 0; i < n; i++) {
-        if (strcmp((const char *)recs[i].ssid, CONFIG_NETLINK_SSID) != 0) {
+        if (strcmp((const char *)recs[i].ssid, devcfg()->wifi_ssid) != 0) {
             continue;
         }
         ESP_LOGI(TAG, "  candidate %02x:%02x:%02x:%02x:%02x:%02x "
@@ -439,7 +441,7 @@ static void join_task(void *arg)
             connect_to(&best);
         } else {
             s_have_target = false;
-            ESP_LOGW(TAG, "\"%s\" not found in scan", CONFIG_NETLINK_SSID);
+            ESP_LOGW(TAG, "\"%s\" not found in scan", devcfg()->wifi_ssid);
             /* Nothing to connect to, so no DISCONNECTED event will arrive to
              * drive the next attempt. Re-arm from here instead. */
             bump_backoff();
@@ -531,10 +533,7 @@ static void on_got_ip(void *arg, esp_event_base_t base,
 
 void netlink_start(void)
 {
-    if (strlen(CONFIG_NETLINK_SSID) == 0) {
-        ESP_LOGW(TAG, "no SSID configured, running BLE-only");
-        return;
-    }
+    const bool have_ssid = strlen(devcfg()->wifi_ssid) > 0;
 
     ESP_ERROR_CHECK(esp_netif_init());
     /* Tolerant, so whether netlink or uplink starts first stops mattering.
@@ -570,8 +569,8 @@ void netlink_start(void)
      * settled long before the first authentication attempt. connect_to() then
      * only amends BSSID and channel. */
     wifi_config_t cfg = { 0 };
-    strlcpy((char *)cfg.sta.ssid, CONFIG_NETLINK_SSID, sizeof(cfg.sta.ssid));
-    strlcpy((char *)cfg.sta.password, CONFIG_NETLINK_PASS,
+    strlcpy((char *)cfg.sta.ssid, devcfg()->wifi_ssid, sizeof(cfg.sta.ssid));
+    strlcpy((char *)cfg.sta.password, devcfg()->wifi_pass,
             sizeof(cfg.sta.password));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
 
@@ -611,6 +610,14 @@ void netlink_start(void)
      * scan, which is when latency is actually being watched. */
     set_ps(WIFI_PS_MIN_MODEM);
 #endif
+
+    if (!have_ssid) {
+        /* The radio is up so the setup page can use it, but there is nothing
+         * to join. s_enabled stays false: "wifi=off" is the truth. */
+        ESP_LOGW(TAG, "no SSID configured: use the setup page "
+                      "(see README, 'Setup page')");
+        return;
+    }
 
     s_enabled = true;
 

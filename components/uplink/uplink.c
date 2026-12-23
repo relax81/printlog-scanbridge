@@ -1,3 +1,4 @@
+#include "devcfg.h"
 #include "uplink.h"
 
 #include <inttypes.h>
@@ -318,7 +319,7 @@ static void check_broker_progress(void)
     ESP_LOGE(TAG, "no broker connection for %llds (attempt %" PRIu32 ") -- "
                   "check %s is reachable; forcing a reconnect",
              (now - s_down_since_us) / 1000000, s_connect_stalls,
-             CONFIG_UPLINK_URI);
+             devcfg()->mqtt_uri);
 
     esp_err_t err = esp_mqtt_client_reconnect(s_client);
     if (err != ESP_OK) {
@@ -837,7 +838,7 @@ void uplink_start(const uplink_callbacks_t *cb)
         s_cb = *cb;
     }
 
-    if (strlen(CONFIG_UPLINK_URI) == 0) {
+    if (strlen(devcfg()->mqtt_uri) == 0) {
         ESP_LOGW(TAG, "no broker configured, scans stay on the console");
         return;
     }
@@ -859,9 +860,11 @@ void uplink_start(const uplink_callbacks_t *cb)
              s_id, app->version, reset_reason_str());
 
     esp_mqtt_client_config_t cfg = {
-        .broker.address.uri = CONFIG_UPLINK_URI,
+        .broker.address.uri = devcfg()->mqtt_uri,
         .session.protocol_ver = MQTT_PROTOCOL_V_5,
         .credentials.client_id = s_id,
+        .credentials.username = strlen(devcfg()->mqtt_user) ? devcfg()->mqtt_user : NULL,
+        .credentials.authentication.password = strlen(devcfg()->mqtt_pass) ? devcfg()->mqtt_pass : NULL,
         .session.keepalive = 30,
         .session.last_will = {
             .topic = s_topic_status,
@@ -917,7 +920,7 @@ void uplink_start(const uplink_callbacks_t *cb)
     s_enabled = true;
     ESP_LOGI(TAG, "%s -> %s, seq from %" PRIu32 " (waiting for an IP); "
                   "last reset: %s",
-             s_id, CONFIG_UPLINK_URI, s_seq, reset_reason_str());
+             s_id, devcfg()->mqtt_uri, s_seq, reset_reason_str());
 }
 
 uplink_result_t uplink_publish_scan(const char *code, size_t len)

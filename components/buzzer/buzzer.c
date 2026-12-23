@@ -1,5 +1,6 @@
 #include "buzzer.h"
 
+#include "devcfg.h"
 #include "sdkconfig.h"
 #include "driver/ledc.h"
 #include "esp_log.h"
@@ -9,7 +10,7 @@
 
 static const char *TAG = "scanbridge.buzzer";
 
-#define BUZZER_GPIO     CONFIG_SCANBRIDGE_BUZZER_GPIO
+#define BUZZER_GPIO     (devcfg()->buzzer_gpio)
 #define BUZZER_QUEUE    4
 #define BUZZER_MAX_MS   1000    /* per beep or gap */
 #define BUZZER_MAX_CNT  10

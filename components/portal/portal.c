@@ -1,0 +1,444 @@
+#include "portal.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "cJSON.h"
+#include "devcfg.h"
+#include "esp_app_desc.h"
+#include "esp_http_server.h"
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_netif.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "lwip/sockets.h"
+#include "sdkconfig.h"
+
+static const char *TAG = "scanbridge.portal";
+
+extern const char setup_html_start[] asm("_binary_setup_html_start");
+extern const char setup_html_end[]   asm("_binary_setup_html_end");
+
+#define AP_CHANNEL      1
+#define AP_MAX_CONN     4
+#define BODY_MAX        1024
+#define SCAN_LIST_MAX   20
+/* With WiFi configured the hotspot is a maintenance window, not a fixture. */
+#define PORTAL_LIFETIME_US  (15LL * 60 * 1000 * 1000)
+
+static portal_callbacks_t   s_cb;
+static bool                 s_active;
+static bool                 s_netif_made;
+static httpd_handle_t       s_httpd;
+static volatile bool        s_dns_run;
+static esp_timer_handle_t   s_close_timer;
+static esp_timer_handle_t   s_restart_timer;
+
+/* ------------------------------------------------------------------ */
+/* captive DNS: every name resolves to us, so a phone's "sign in to this
+ * network" probe lands on the setup page. */
+
+static void dns_task(void *arg)
+{
+    (void)arg;
+    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
+    if (sock < 0) {
+        s_dns_run = false;
+        vTaskDelete(NULL);
+        return;
+    }
+    struct sockaddr_in addr = {
+        .sin_family = AF_INET,
+        .sin_port = htons(53),
+        .sin_addr.s_addr = htonl(INADDR_ANY),
+    };
+    struct timeval tv = { .tv_sec = 1 };
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        ESP_LOGW(TAG, "DNS bind failed; the page is still at http://192.168.4.1/");
+        close(sock);
+        s_dns_run = false;
+        vTaskDelete(NULL);
+        return;
+    }
+
+    static uint8_t buf[300];
+    while (s_dns_run) {
+        struct sockaddr_in from;
+        socklen_t flen = sizeof(from);
+        int n = recvfrom(sock, buf, sizeof(buf) - 16, 0,
+                         (struct sockaddr *)&from, &flen);
+        if (n < 12) {
+            continue;
+        }
+        /* Find the end of the question (one name + type + class). */
+        int i = 12;
+        while (i < n && buf[i] != 0) {
+            i += buf[i] + 1;
+        }
+        int qend = i + 1 + 4;
+        if (qend > n) {
+            continue;
+        }
+        uint16_t qtype = (uint16_t)((buf[qend - 4] << 8) | buf[qend - 3]);
+
+        buf[2] = 0x81; buf[3] = 0x80;       /* response, recursion available */
+        buf[6] = 0; buf[7] = (qtype == 1) ? 1 : 0;   /* answers */
+        buf[8] = buf[9] = buf[10] = buf[11] = 0;
+        int len = qend;
+        if (qtype == 1) {
+            static const uint8_t ans[] = {
+                0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 168, 4, 1,
+            };
+            memcpy(buf + len, ans, sizeof(ans));
+            len += sizeof(ans);
+        }
+        sendto(sock, buf, len, 0, (struct sockaddr *)&from, flen);
+    }
+    close(sock);
+    vTaskDelete(NULL);
+}
+
+/* ------------------------------------------------------------------ */
+/* HTTP */
+
+static esp_err_t send_json(httpd_req_t *req, cJSON *o)
+{
+    char *s = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    if (s == NULL) {
+        return httpd_resp_send_500(req);
+    }
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t e = httpd_resp_send(req, s, HTTPD_RESP_USE_STRLEN);
+    free(s);
+    return e;
+}
+
+static esp_err_t h_page(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, setup_html_start,
+                           setup_html_end - setup_html_start);
+}
+
+static esp_err_t h_redirect(httpd_req_t *req, httpd_err_code_t err)
+{
+    (void)err;
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
+    return httpd_resp_send(req, "", 0);
+}
+
+static void own_id(char *out, size_t len)
+{
+    uint8_t mac[6];
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    snprintf(out, len, "scanbridge-%02x%02x%02x", mac[3], mac[4], mac[5]);
+}
+
+static esp_err_t h_get_config(httpd_req_t *req)
+{
+    const devcfg_t *c = devcfg();
+    char id[24];
+    own_id(id, sizeof(id));
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "id", id);
+    cJSON_AddStringToObject(o, "chip", CONFIG_IDF_TARGET);
+    cJSON_AddStringToObject(o, "version", esp_app_get_description()->version);
+    cJSON_AddStringToObject(o, "ssid", c->wifi_ssid);
+    cJSON_AddBoolToObject(o, "wifi_pass_set", c->wifi_pass[0] != 0);
+    cJSON_AddStringToObject(o, "uri", c->mqtt_uri);
+    cJSON_AddStringToObject(o, "muser", c->mqtt_user);
+    cJSON_AddBoolToObject(o, "mqtt_pass_set", c->mqtt_pass[0] != 0);
+    cJSON_AddNumberToObject(o, "led", c->led_gpio);
+    cJSON_AddBoolToObject(o, "rgb", c->led_rgb);
+    cJSON_AddNumberToObject(o, "led2", c->led2_gpio);
+    cJSON_AddNumberToObject(o, "buzzer", c->buzzer_gpio);
+    cJSON_AddNumberToObject(o, "lamp", c->lamp_gpio);
+    cJSON_AddBoolToObject(o, "lamp_low", c->lamp_active_low);
+    return send_json(req, o);
+}
+
+static esp_err_t h_scan(httpd_req_t *req)
+{
+    cJSON *arr = cJSON_CreateArray();
+    wifi_scan_config_t sc = { .scan_type = WIFI_SCAN_TYPE_ACTIVE };
+    if (esp_wifi_scan_start(&sc, true) == ESP_OK) {
+        uint16_t n = 0;
+        esp_wifi_scan_get_ap_num(&n);
+        if (n > 40) {
+            n = 40;
+        }
+        wifi_ap_record_t *recs = calloc(n ? n : 1, sizeof(*recs));
+        if (recs != NULL && esp_wifi_scan_get_ap_records(&n, recs) == ESP_OK) {
+            int added = 0;
+            for (uint16_t i = 0; i < n && added < SCAN_LIST_MAX; i++) {
+                const char *ssid = (const char *)recs[i].ssid;
+                if (ssid[0] == 0) {
+                    continue;
+                }
+                bool dup = false;
+                for (cJSON *e = arr->child; e != NULL; e = e->next) {
+                    cJSON *s = cJSON_GetObjectItem(e, "ssid");
+                    if (s && strcmp(s->valuestring, ssid) == 0) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) {
+                    continue;
+                }
+                cJSON *e = cJSON_CreateObject();
+                cJSON_AddStringToObject(e, "ssid", ssid);
+                cJSON_AddNumberToObject(e, "rssi", recs[i].rssi);
+                cJSON_AddItemToArray(arr, e);
+                added++;
+            }
+        } else {
+            esp_wifi_clear_ap_list();
+        }
+        free(recs);
+    }
+    return send_json(req, arr);
+}
+
+static cJSON *read_body(httpd_req_t *req)
+{
+    if (req->content_len == 0 || req->content_len > BODY_MAX) {
+        return NULL;
+    }
+    char *buf = malloc(req->content_len + 1);
+    if (buf == NULL) {
+        return NULL;
+    }
+    size_t got = 0;
+    while (got < req->content_len) {
+        int r = httpd_req_recv(req, buf + got, req->content_len - got);
+        if (r <= 0) {
+            free(buf);
+            return NULL;
+        }
+        got += (size_t)r;
+    }
+    buf[got] = 0;
+    cJSON *o = cJSON_Parse(buf);
+    free(buf);
+    return o;
+}
+
+static void restart_cb(void *arg)
+{
+    (void)arg;
+    esp_restart();
+}
+
+static void restart_soon(void)
+{
+    /* Late enough for the reply to leave the radio. */
+    esp_timer_start_once(s_restart_timer, 1500 * 1000);
+}
+
+static void take_str(const cJSON *o, const char *key, char *dst, size_t len)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, key);
+    if (cJSON_IsString(v)) {
+        strlcpy(dst, v->valuestring, len);
+    }
+}
+
+static void take_int(const cJSON *o, const char *key, int *dst)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, key);
+    if (cJSON_IsNumber(v)) {
+        *dst = (int)v->valuedouble;
+    }
+}
+
+static void take_bool(const cJSON *o, const char *key, bool *dst)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, key);
+    if (cJSON_IsBool(v)) {
+        *dst = cJSON_IsTrue(v);
+    }
+}
+
+static esp_err_t h_post_config(httpd_req_t *req)
+{
+    cJSON *in = read_body(req);
+    cJSON *out = cJSON_CreateObject();
+    if (in == NULL) {
+        cJSON_AddBoolToObject(out, "ok", false);
+        cJSON_AddStringToObject(out, "error", "unreadable request");
+        cJSON_Delete(in);
+        return send_json(req, out);
+    }
+
+    /* Start from what is stored: a field the page did not send, such as a
+     * password left empty, stays as it was. */
+    devcfg_t c = *devcfg();
+    take_str(in, "ssid", c.wifi_ssid, sizeof(c.wifi_ssid));
+    take_str(in, "wifi_pass", c.wifi_pass, sizeof(c.wifi_pass));
+    take_str(in, "uri", c.mqtt_uri, sizeof(c.mqtt_uri));
+    take_str(in, "muser", c.mqtt_user, sizeof(c.mqtt_user));
+    take_str(in, "mqtt_pass", c.mqtt_pass, sizeof(c.mqtt_pass));
+    take_int(in, "led", &c.led_gpio);
+    take_int(in, "led2", &c.led2_gpio);
+    take_int(in, "buzzer", &c.buzzer_gpio);
+    take_int(in, "lamp", &c.lamp_gpio);
+    take_bool(in, "rgb", &c.led_rgb);
+    take_bool(in, "lamp_low", &c.lamp_active_low);
+    cJSON_Delete(in);
+
+    if (devcfg_save(&c)) {
+        cJSON_AddBoolToObject(out, "ok", true);
+        esp_err_t e = send_json(req, out);
+        restart_soon();
+        return e;
+    }
+    cJSON_AddBoolToObject(out, "ok", false);
+    cJSON_AddStringToObject(out, "error",
+        "check the pins (each used once, -1 to 48) and the MQTT address "
+        "(mqtt://host:1883)");
+    return send_json(req, out);
+}
+
+static esp_err_t h_test(httpd_req_t *req)
+{
+    cJSON *in = read_body(req);
+    if (in != NULL) {
+        const cJSON *w = cJSON_GetObjectItemCaseSensitive(in, "what");
+        const cJSON *col = cJSON_GetObjectItemCaseSensitive(in, "color");
+        if (cJSON_IsString(w) && strcmp(w->valuestring, "beep") == 0 &&
+            s_cb.test_beep) {
+            s_cb.test_beep();
+        } else if (cJSON_IsString(w) && strcmp(w->valuestring, "led") == 0 &&
+                   cJSON_IsString(col) && s_cb.test_led) {
+            const char *n = col->valuestring;
+            if (strcmp(n, "red") == 0) {
+                s_cb.test_led(80, 0, 0);
+            } else if (strcmp(n, "green") == 0) {
+                s_cb.test_led(0, 80, 0);
+            } else {
+                s_cb.test_led(0, 0, 80);
+            }
+        }
+        cJSON_Delete(in);
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "ok", true);
+    return send_json(req, o);
+}
+
+static esp_err_t h_reset(httpd_req_t *req)
+{
+    devcfg_erase();
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "ok", true);
+    esp_err_t e = send_json(req, o);
+    restart_soon();
+    return e;
+}
+
+static void register_uri(const char *uri, httpd_method_t m,
+                         esp_err_t (*fn)(httpd_req_t *))
+{
+    httpd_uri_t u = { .uri = uri, .method = m, .handler = fn };
+    httpd_register_uri_handler(s_httpd, &u);
+}
+
+/* ------------------------------------------------------------------ */
+
+static void close_portal(void *arg)
+{
+    (void)arg;
+    if (!s_active || strlen(devcfg()->wifi_ssid) == 0) {
+        return;     /* nothing else to fall back to: stay open */
+    }
+    ESP_LOGI(TAG, "setup window over, closing the hotspot");
+    s_dns_run = false;
+    if (s_httpd != NULL) {
+        httpd_stop(s_httpd);
+        s_httpd = NULL;
+    }
+    esp_wifi_set_mode(WIFI_MODE_STA);
+#if !CONFIG_NETLINK_PS_NONE
+    esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+#endif
+    s_active = false;
+}
+
+bool portal_active(void)
+{
+    return s_active;
+}
+
+void portal_start(const portal_callbacks_t *cb)
+{
+    if (s_active) {
+        return;
+    }
+    if (cb != NULL) {
+        s_cb = *cb;
+    }
+
+    if (s_restart_timer == NULL) {
+        const esp_timer_create_args_t ra = { .callback = restart_cb, .name = "portal_rst" };
+        const esp_timer_create_args_t ca = { .callback = close_portal, .name = "portal_close" };
+        esp_timer_create(&ra, &s_restart_timer);
+        esp_timer_create(&ca, &s_close_timer);
+    }
+
+    if (!s_netif_made) {
+        esp_netif_create_default_wifi_ap();
+        s_netif_made = true;
+    }
+
+    char id[24];
+    own_id(id, sizeof(id));
+    wifi_config_t ap = { 0 };
+    snprintf((char *)ap.ap.ssid, sizeof(ap.ap.ssid), "%s-setup", id);
+    ap.ap.ssid_len = (uint8_t)strlen((char *)ap.ap.ssid);
+    ap.ap.channel = AP_CHANNEL;
+    ap.ap.max_connection = AP_MAX_CONN;
+    ap.ap.authmode = WIFI_AUTH_OPEN;
+
+    if (esp_wifi_set_mode(WIFI_MODE_APSTA) != ESP_OK ||
+        esp_wifi_set_config(WIFI_IF_AP, &ap) != ESP_OK) {
+        ESP_LOGE(TAG, "could not start the hotspot");
+        return;
+    }
+    /* A sleeping radio makes the page crawl and drops the first DNS query. */
+    esp_wifi_set_ps(WIFI_PS_NONE);
+
+    httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
+    hc.stack_size = 6144;
+    hc.max_uri_handlers = 8;
+    hc.lru_purge_enable = true;
+    if (httpd_start(&s_httpd, &hc) != ESP_OK) {
+        ESP_LOGE(TAG, "http server failed to start");
+        return;
+    }
+    register_uri("/", HTTP_GET, h_page);
+    register_uri("/api/config", HTTP_GET, h_get_config);
+    register_uri("/api/scan", HTTP_GET, h_scan);
+    register_uri("/api/config", HTTP_POST, h_post_config);
+    register_uri("/api/test", HTTP_POST, h_test);
+    register_uri("/api/reset", HTTP_POST, h_reset);
+    httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, h_redirect);
+
+    s_dns_run = true;
+    xTaskCreate(dns_task, "portal_dns", 3072, NULL, 3, NULL);
+
+    s_active = true;
+    esp_timer_start_once(s_close_timer, PORTAL_LIFETIME_US);
+    ESP_LOGW(TAG, "setup page open: join WiFi \"%s\", then browse to "
+                  "http://192.168.4.1/", ap.ap.ssid);
+}
