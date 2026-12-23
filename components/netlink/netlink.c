@@ -8,6 +8,7 @@
 
 #include "esp_event.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -543,7 +544,20 @@ void netlink_start(void)
     if (lerr != ESP_OK && lerr != ESP_ERR_INVALID_STATE) {
         ESP_ERROR_CHECK(lerr);
     }
-    esp_netif_create_default_wifi_sta();
+    esp_netif_t *sta = esp_netif_create_default_wifi_sta();
+    {
+        /* The name the router lists: the same id the MQTT topics use, so a
+         * device is one name everywhere instead of "espressif". Must be set
+         * before the station connects, since DHCP sends it once. */
+        uint8_t mac[6];
+        char host[24];
+        esp_read_mac(mac, ESP_MAC_WIFI_STA);
+        snprintf(host, sizeof(host), "scanbridge-%02x%02x%02x",
+                 mac[3], mac[4], mac[5]);
+        if (sta != NULL) {
+            esp_netif_set_hostname(sta, host);
+        }
+    }
 
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init));
