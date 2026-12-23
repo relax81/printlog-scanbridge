@@ -23,7 +23,12 @@ work the same way.
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/log-dark.png"><img alt="Setup page, log tab" src="docs/images/log-light.png" width="49%"></picture>
 </p>
 
-*The page the bridge serves on your network (example data).*
+<p>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/scanner-codes-dark.png"><img alt="Scanner codes tab" src="docs/images/scanner-codes-light.png" width="32%"></picture>
+<img alt="Settings tab" src="docs/images/settings-light.png" width="32%">
+</p>
+
+*The page the bridge serves on your network (example data).* The Scanner codes tab shows setting barcodes to scan from the screen.
 
 ## What you get
 
