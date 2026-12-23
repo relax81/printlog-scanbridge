@@ -98,6 +98,7 @@ static uint16_t s_tx_val_handle;   /* the scanner's command characteristic */
  * cannot be relied on (see the README), so the only way to learn why a
  * scanner took eight seconds to attach is for the bridge to say so. */
 static int64_t  s_scan_us;          /* when the current scan began */
+static int64_t  s_last_linked_us;   /* when a link last ended or was last up; 0 = never */
 static int64_t  s_found_us;         /* when the scanner was last seen advertising */
 static int64_t  s_linked_us;        /* when setup last completed */
 static uint32_t s_links;            /* completed setups */
@@ -333,6 +334,7 @@ static void link_down(void)
         return;
     }
     s_linked = false;
+    s_last_linked_us = esp_timer_get_time();
     if (s_cb.on_link_down) {
         s_cb.on_link_down();
     }
@@ -473,6 +475,7 @@ static int on_cccd_written(uint16_t conn, const struct ble_gatt_error *err,
     ESP_LOGI(TAG, "setup complete in %" PRIu32 " ms after %" PRIu32
                   " ms of scanning", s_setup_ms, s_wait_ms);
     s_linked = true;
+    s_last_linked_us = esp_timer_get_time();
     if (s_cb.on_link_up) {
         s_cb.on_link_up();
     }
@@ -958,6 +961,31 @@ void ble_scanner_status(char *out, size_t len)
                  " fails=%" PRIu32 " last=%" PRIu32 "s disc=0x%02x scanning=%" PRIu32 "s",
                  s_scan_count, s_links, s_connect_fails, s_link_s, s_disc_reason,
                  (uint32_t)((esp_timer_get_time() - s_scan_us) / 1000000));
+    }
+}
+
+void ble_scanner_summary(char *out, size_t len)
+{
+    /* The scanner sleeps after about a minute idle and drops the link, so
+     * "not connected" is the normal state and has to be told apart from
+     * "never found". */
+    int64_t now = esp_timer_get_time();
+    if (s_linked) {
+        int bat = -1;
+        ble_scanner_battery(&bat, NULL);
+        if (bat >= 0) {
+            snprintf(out, len, "connected, battery %d%%, %" PRIu32 " scans", bat, s_scan_count);
+        } else {
+            snprintf(out, len, "connected, %" PRIu32 " scans", s_scan_count);
+        }
+    } else if (s_last_linked_us == 0 && s_found_us == 0) {
+        snprintf(out, len, "never found since start - wake it with the trigger, "
+                           "check it is in Bluetooth (BLE) mode and not paired to a phone");
+    } else {
+        int64_t last = s_last_linked_us > s_found_us ? s_last_linked_us : s_found_us;
+        unsigned m = (unsigned)((now - last) / 60000000);
+        snprintf(out, len, "asleep or away, last seen %u min ago - pull the trigger to wake it",
+                 m);
     }
 }
 

@@ -572,11 +572,9 @@ static void setup_test_led(uint8_t r, uint8_t g, uint8_t b)
 
 static void setup_status(char *wifi, char *mqtt, char *scanner, size_t len)
 {
-    char buf[128];
     netlink_status(wifi, 96);
     uplink_status(mqtt, 96);
-    ble_scanner_status(buf, sizeof(buf));
-    strlcpy(scanner, buf, len);
+    ble_scanner_summary(scanner, len);
 }
 
 static const portal_callbacks_t s_portal_cb = {
