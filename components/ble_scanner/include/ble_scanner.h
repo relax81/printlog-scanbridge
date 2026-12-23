@@ -66,6 +66,19 @@ void ble_scanner_info(int *state, int *seen_s, uint32_t *scans);
  * last seen N minutes ago. Safe from any task. */
 void ble_scanner_summary(char *out, size_t len);
 
+/* Settings the C750 accepts over its command characteristic. `slot` is one of
+ * "volume", "pitch", "vibration", "sleep"; `value` one of a fixed list (see
+ * ble_scanner.c). Returns 0 when it is being sent now, 1 when it waits for the
+ * scanner to wake, -1 when slot/value is not allowed or the profile cannot do
+ * it. The scanner never reports these back, so only what was sent since boot
+ * is known. */
+int ble_scanner_set(const char *slot, const char *value);
+
+/* idx 0..3: name, last value sent or waiting ("" if none), state 0 nothing,
+ * 1 waiting for the scanner, 2 sent. Returns false past the end, or when the
+ * profile has no settings channel. */
+bool ble_scanner_setting(int idx, const char **name, char *value, size_t len, int *state);
+
 /* Last battery reading, if the scanner reports one. Returns false when
  * nothing has been received yet or the profile does not ask. `mv` is the
  * cell voltage in millivolts, `pct` the scanner's own percentage. */

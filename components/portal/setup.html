@@ -67,6 +67,12 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
   <div class="kv"><span data-i="Free memory"></span><span id="hp">-</span></div>
   <div class="kv"><span data-i="Firmware"></span><span id="fw">-</span></div>
   <div class="kv"><span data-i="Setup hotspot"></span><span id="hs">-</span></div></div>
+ <div class="card hide" id="scc" style="grid-column:1/-1"><h3 data-i="Scanner settings"></h3>
+  <div class="mut" data-i="Sent to the scanner over Bluetooth, which keeps them. The scanner cannot tell the bridge what is set now, so the lists show only what was sent since the bridge started. Each change makes the scanner beep. If it sleeps, the change waits until you pull the trigger."></div>
+  <div class="row"><div><label data-i="Beep volume"></label><select id="sc_volume" onchange="setSc('volume')"><option value="" data-i="not changed"></option><option value="0" data-i="Mute"></option><option value="1" data-i="Loud"></option><option value="2" data-i="Medium"></option><option value="3" data-i="Quiet"></option></select><small id="scs_volume"></small></div>
+  <div><label data-i="Beep pitch"></label><select id="sc_pitch" onchange="setSc('pitch')"><option value="" data-i="not changed"></option><option value="4" data-i="High"></option><option value="5" data-i="Low"></option></select><small id="scs_pitch"></small></div></div>
+  <div class="row"><div><label data-i="Sleep after"></label><select id="sc_sleep" onchange="setSc('sleep')"><option value="" data-i="not changed"></option><option value="02">1 min</option><option value="06">3 min</option><option value="10">5 min</option><option value="20">10 min</option><option value="60">30 min</option><option value="&lt;0">1 h</option><option value="H0">2 h</option><option value="00" data-i="Never"></option></select><small id="scs_sleep"></small></div>
+  <div><label data-i="Vibration (not every model has it)"></label><select id="sc_vibration" onchange="setSc('vibration')"><option value="" data-i="not changed"></option><option value="0" data-i="Off"></option><option value="1" data-i="On"></option></select><small id="scs_vibration"></small></div></div></div>
  <div class="card"><h3 data-i="Try it"></h3><div class="mut" data-i="Plays on the pins that are saved."></div>
   <button class="s" onclick="fb(this,()=>t('beep'),'ok')" data-i="Beep"></button>
   <button class="s" onclick="fb(this,()=>t('led','red'),'ok')" data-i="Red"></button>
@@ -139,7 +145,7 @@ const D={de:{
 'connected':'verbunden','asleep or away':'schläft oder ist weg','never found':'noch nicht gefunden','last seen':'zuletzt gesehen','ago':'her','battery':'Akku','Pull the trigger to wake it.':'Abzug ziehen, um ihn zu wecken.','Wake it with the trigger, check it is in Bluetooth (BLE) mode and not paired to a phone.':'Mit dem Abzug wecken, prüfen ob er im Bluetooth-(BLE-)Modus ist und nicht mit einem Handy gekoppelt.',
 'not connected':'nicht verbunden','No WiFi set up':'Kein WLAN eingerichtet','Excellent':'Sehr gut','Good':'Gut','Fair':'Mittel','Weak':'Schwach','signal':'Signal','connected to the broker':'mit dem Broker verbunden','not set up':'nicht eingerichtet','scans waiting':'Scans warten','none waiting':'nichts wartet','no connection to the broker':'keine Verbindung zum Broker',
 'open':'offen','closed':'zu','now':'jetzt','s':'s','min':'Min.','h':'Std.','(one is saved)':'(eins ist gespeichert)','(set)':'(gesetzt)','(none)':'(keins)','leave empty to keep':'leer lassen = behalten','Working...':'Läuft...','OK':'OK','Failed':'Fehlgeschlagen',
-'Saved. The bridge restarts now - reconnect your phone to your normal WiFi.':'Gespeichert. Die Bridge startet neu - verbinde dein Handy wieder mit deinem normalen WLAN.','Not saved: ':'Nicht gespeichert: ','Scanning... the page may stall for a moment.':'Suche läuft... die Seite kann kurz stocken.','networks found - tap one.':'Netzwerke gefunden - eins antippen.','Scan did not finish, try again.':'Suche nicht fertig, nochmal versuchen.','Forget WiFi, MQTT and pin settings?':'WLAN, MQTT und Pins vergessen?','Settings erased. The bridge restarts and opens its setup WiFi again.':'Einstellungen gelöscht. Die Bridge startet neu und öffnet ihr Einrichtungs-WLAN wieder.','Test failed':'Test fehlgeschlagen','Scanner codes':'Scanner-Codes','Base topic':'Basis-Topic','Scans go to <topic>/scan, answers come from <topic>/verdict. The pre-filled topic is what printlog expects; change it only for other uses. Applies after saving.':'Scans gehen an <Topic>/scan, Antworten kommen von <Topic>/verdict. Das vorausgefüllte Topic erwartet printlog; nur für andere Zwecke ändern. Gilt nach dem Speichern.','Status LED behaviour':'Verhalten der Status-LED','Mode':'Modus','Only when needed':'Nur bei Bedarf','Always on':'Immer an','Off':'Aus','Brightness':'Helligkeit','Only when needed: dark at rest, lights up for a scan and the answer to it, and blinks amber every few seconds while WiFi or the broker is down. A sleeping scanner is normal and not shown as a fault. Off: never lit, except the Try-it buttons and a short purple flash when the setup hotspot opens. Applies after saving.':'Nur bei Bedarf: im Ruhezustand dunkel, leuchtet bei einem Scan und der Antwort darauf und blinkt alle paar Sekunden orange, solange WLAN oder Broker weg sind. Ein schlafender Scanner ist normal und kein Fehler. Aus: nie an, außer bei „Ausprobieren“ und einem kurzen violetten Aufleuchten, wenn der Einrichtungs-Hotspot aufgeht. Gilt nach dem Speichern.','asleep (normal)':'schläft (normal)','Pull the trigger to wake it. Scans still arrive once it wakes.':'Abzug ziehen weckt ihn. Scans kommen danach wieder an.','last known':'zuletzt','Scan these with the C750 straight from the screen. Hold the scanner steady and scan one code at a time. Keep the screen brightness up.':'Diese Codes mit dem C750 direkt vom Bildschirm scannen. Scanner ruhig halten und immer nur einen Code scannen. Bildschirmhelligkeit hoch stellen.'}};
+'Saved. The bridge restarts now - reconnect your phone to your normal WiFi.':'Gespeichert. Die Bridge startet neu - verbinde dein Handy wieder mit deinem normalen WLAN.','Not saved: ':'Nicht gespeichert: ','Scanning... the page may stall for a moment.':'Suche läuft... die Seite kann kurz stocken.','networks found - tap one.':'Netzwerke gefunden - eins antippen.','Scan did not finish, try again.':'Suche nicht fertig, nochmal versuchen.','Forget WiFi, MQTT and pin settings?':'WLAN, MQTT und Pins vergessen?','Settings erased. The bridge restarts and opens its setup WiFi again.':'Einstellungen gelöscht. Die Bridge startet neu und öffnet ihr Einrichtungs-WLAN wieder.','Test failed':'Test fehlgeschlagen','Scanner settings':'Scanner-Einstellungen','Sent to the scanner over Bluetooth, which keeps them. The scanner cannot tell the bridge what is set now, so the lists show only what was sent since the bridge started. Each change makes the scanner beep. If it sleeps, the change waits until you pull the trigger.':'Wird per Bluetooth an den Scanner geschickt, der sie behält. Er kann der Bridge nicht sagen, was gerade eingestellt ist; die Listen zeigen nur, was seit dem Start der Bridge gesendet wurde. Jede Änderung lässt den Scanner piepen. Schläft er, wartet die Änderung, bis du den Abzug ziehst.','Beep volume':'Lautstärke des Pieptons','not changed':'nicht geändert','Mute':'Stumm','Medium':'Mittel','Beep pitch':'Tonhöhe des Pieptons','High':'Hoch','Low':'Tief','Sleep after':'Schlafen nach','Never':'Nie','Vibration (not every model has it)':'Vibration (nicht jedes Modell hat sie)','Off':'Aus','On':'An','waiting for the scanner - pull the trigger':'wartet auf den Scanner - Abzug ziehen','sent':'gesendet','Sent to the scanner. It beeps once.':'An den Scanner gesendet. Er piept einmal.','Saved. It reaches the scanner when it wakes: pull the trigger.':'Gemerkt. Es kommt beim Scanner an, sobald er wach ist: Abzug ziehen.','Scanner codes':'Scanner-Codes','Base topic':'Basis-Topic','Scans go to <topic>/scan, answers come from <topic>/verdict. The pre-filled topic is what printlog expects; change it only for other uses. Applies after saving.':'Scans gehen an <Topic>/scan, Antworten kommen von <Topic>/verdict. Das vorausgefüllte Topic erwartet printlog; nur für andere Zwecke ändern. Gilt nach dem Speichern.','Status LED behaviour':'Verhalten der Status-LED','Mode':'Modus','Only when needed':'Nur bei Bedarf','Always on':'Immer an','Off':'Aus','Brightness':'Helligkeit','Only when needed: dark at rest, lights up for a scan and the answer to it, and blinks amber every few seconds while WiFi or the broker is down. A sleeping scanner is normal and not shown as a fault. Off: never lit, except the Try-it buttons and a short purple flash when the setup hotspot opens. Applies after saving.':'Nur bei Bedarf: im Ruhezustand dunkel, leuchtet bei einem Scan und der Antwort darauf und blinkt alle paar Sekunden orange, solange WLAN oder Broker weg sind. Ein schlafender Scanner ist normal und kein Fehler. Aus: nie an, außer bei „Ausprobieren“ und einem kurzen violetten Aufleuchten, wenn der Einrichtungs-Hotspot aufgeht. Gilt nach dem Speichern.','asleep (normal)':'schläft (normal)','Pull the trigger to wake it. Scans still arrive once it wakes.':'Abzug ziehen weckt ihn. Scans kommen danach wieder an.','last known':'zuletzt','Scan these with the C750 straight from the screen. Hold the scanner steady and scan one code at a time. Keep the screen brightness up.':'Diese Codes mit dem C750 direkt vom Bildschirm scannen. Scanner ruhig halten und immer nur einen Code scannen. Bildschirmhelligkeit hoch stellen.'}};
 let L;try{L=localStorage.getItem('sb_lang');}catch(e){}
 if(L!='de'&&L!='en')L=(navigator.language||'en').slice(0,2)=='de'?'de':'en';
 const tr=k=>(L=='de'&&D.de[k])||k;
@@ -172,18 +178,40 @@ const CG=[
  ['$LAN#GE','German','Only matters for the dongle and HID, not for this bridge.'],
  ['$LAN#EN','US English (default)','Factory setting.']]],
 ['Beep volume',[
- ['$BUZZ#1','Loud (default)',''],['$BUZZ#3','Quiet',''],['$BUZZ#0','Mute','']]],
+ ['$BUZZ#1','Loud (default)',''],['$BUZZ#2','Medium',''],['$BUZZ#3','Quiet',''],['$BUZZ#0','Mute',''],
+ ['$BUZZ#4','High pitch (default)',''],['$BUZZ#5','Low pitch',''],
+ ['$MOTO#1','Vibration on','Not every model has a motor.'],['$MOTO#0','Vibration off','']]],
 ['Trigger',[
  ['2050200','Trigger (default)','Scans only while you pull the trigger.'],
  ['2050209','Automatic (Auto Sense)','Scans by itself as soon as a code is in view.']]],
 ['Power',[
- ['$RF#ST00','Sleep off','Never falls asleep (uses more battery).'],
- ['$RF#ST02','Sleep after 1 minute (default)','Falls asleep after 1 minute of rest.']]]];
+ ['$RF#ST02','Sleep after 1 minute',''],
+ ['$RF#ST06','Sleep after 3 minutes (default)','Per the manual.'],
+ ['$RF#ST10','Sleep after 5 minutes',''],
+ ['$RF#ST20','Sleep after 10 minutes',''],
+ ['$RF#ST60','Sleep after 30 minutes',''],
+ ['$RF#ST<0','Sleep after 1 hour',''],
+ ['$RF#STH0','Sleep after 2 hours',''],
+ ['$RF#ST00','Never sleep','Uses more battery.'],
+ ['%%0AS','Stay awake while connected','Switches on and off with each scan. Two short beeps = off, one three-tone beep = on.']]],
+['Memory',[
+ ['%AutoSav#On','Keep scans it could not send','Automatic storage on.'],
+ ['%AutoSav#Off','Do not keep scans',''],
+ ['%#TXMEM','Send the stored scans now',''],
+ ['%#+TCNT','Count stored scans','The count is sent as a scan.']]],
+['Defaults and extras',[
+ ['%#IFSNO$CS','Save current settings as my defaults','Restore then returns here instead of to factory.'],
+ ['%%0H8','Hold trigger 8 s to switch radio','Switches the 8 s trigger hold between 2.4 GHz and Bluetooth on and off.'],
+ ['$SW#VER','Show firmware version','Sent as a scan.']]]];
 const CD={'Connection':'Verbindung','Keyboard layout':'Tastaturbelegung','Beep volume':'Lautstärke des Pieptons','Trigger':'Auslösung','Power':'Energie',
 '2.4 GHz radio (USB dongle on a PC)':'2,4-GHz-Funk (USB-Dongle am PC)','Factory default. Plug the dongle in afterwards.':'Standard ab Werk. Danach Dongle einstecken.','Bluetooth':'Bluetooth','Switches the interface to Bluetooth, for this bridge or a phone.':'Schnittstelle Bluetooth, für die Bridge oder ein Handy.','Bluetooth type: BLE':'Bluetooth-Art: BLE','Needed for this bridge. Scan Bluetooth first.':'Für die Bridge nötig. Erst „Bluetooth“ scannen.','Bluetooth type: normal (HID)':'Bluetooth-Art: normal (HID)','Acts like a Bluetooth keyboard (phone, tablet).':'Wie eine Bluetooth-Tastatur (Handy, Tablet).',
 'German':'Deutsch','Only matters for the dongle and HID, not for this bridge.':'Nur für Dongle und HID wichtig, nicht für die Bridge.','US English (default)':'US-Englisch (Standard)','Factory setting.':'Werkseinstellung.',
 'Loud (default)':'Laut (Standard)','Quiet':'Leise','Mute':'Stumm','Trigger (default)':'Abzug (Standard)','Scans only while you pull the trigger.':'Scannt nur, wenn man den Abzug drückt.','Automatic (Auto Sense)':'Automatisch (Auto Sense)','Scans by itself as soon as a code is in view.':'Scannt selbst, sobald ein Code im Bild ist.',
-'Sleep off':'Schlafmodus aus','Never falls asleep (uses more battery).':'Schläft nie ein (mehr Akkuverbrauch).','Sleep after 1 minute (default)':'Schlafmodus: 1 Minute (Standard)','Falls asleep after 1 minute of rest.':'Schläft nach 1 Minute Ruhe ein.'};
+'Medium':'Mittel','High pitch (default)':'Hoher Ton (Standard)','Low pitch':'Tiefer Ton','Vibration on':'Vibration an','Not every model has a motor.':'Nicht jedes Modell hat einen Motor.','Vibration off':'Vibration aus',
+'Sleep after 1 minute':'Schlafen nach 1 Minute','Sleep after 3 minutes (default)':'Schlafen nach 3 Minuten (Standard)','Per the manual.':'Laut Handbuch.','Sleep after 5 minutes':'Schlafen nach 5 Minuten','Sleep after 10 minutes':'Schlafen nach 10 Minuten','Sleep after 30 minutes':'Schlafen nach 30 Minuten','Sleep after 1 hour':'Schlafen nach 1 Stunde','Sleep after 2 hours':'Schlafen nach 2 Stunden','Never sleep':'Nie schlafen','Uses more battery.':'Mehr Akkuverbrauch.',
+'Stay awake while connected':'Wach bleiben, solange verbunden','Switches on and off with each scan. Two short beeps = off, one three-tone beep = on.':'Schaltet mit jedem Scan um. Zwei kurze Töne = aus, ein Dreiklang = an.',
+'Memory':'Speicher','Keep scans it could not send':'Nicht gesendete Scans behalten','Automatic storage on.':'Automatisches Speichern an.','Do not keep scans':'Scans nicht behalten','Send the stored scans now':'Gespeicherte Scans jetzt senden','Count stored scans':'Gespeicherte Scans zählen','The count is sent as a scan.':'Die Zahl kommt als Scan an.',
+'Defaults and extras':'Standardwerte und Extras','Save current settings as my defaults':'Aktuelle Einstellungen als eigene Standardwerte sichern','Restore then returns here instead of to factory.':'„Standardwerte wiederherstellen“ führt dann hierher zurück statt zum Werkszustand.','Hold trigger 8 s to switch radio':'Abzug 8 s halten wechselt den Funk','Switches the 8 s trigger hold between 2.4 GHz and Bluetooth on and off.':'Schaltet an und aus, ob 8 s Abzug halten zwischen 2,4 GHz und Bluetooth wechselt.','Show firmware version':'Firmware-Version anzeigen','Sent as a scan.':'Kommt als Scan an.'};
 const tc=k=>(L=='de'&&CD[k])||k;
 const M=()=>innerWidth>=700?3:2;
 function svgc(c){return bc128(c,M());}
@@ -221,13 +249,15 @@ function buildCodes(){
   next:'Weiter',prev:'Zurück',again:'Von vorn',tap:'Antippen zeigt den Code groß, einzeln.',
   clr:'Kopplungen löschen',clrn:'Vergisst alle bisherigen Geräte.',
   rst:'Werksreset',rstw:'Nicht aus Versehen scannen! Löscht ALLE Einstellungen. Danach muss alles neu eingestellt werden, sonst arbeitet der Scanner mit Werkswerten (2,4-GHz-Funk, US-Tastatur). Für die Bridge danach: „Bluetooth“ und „BLE“ scannen.',
-  more:'Kopplungen löschen und Werksreset',src:'Quelle: Quick Start Guide des NETUM C750 (Karte V212.22.4).'}:{
+  rest:'Standardwerte wiederherstellen',restn:'Eigene Standardwerte, falls gesichert, sonst Werkseinstellung.',restw:'Setzt die Einstellungen zurück. Danach ggf. „Bluetooth“ und „BLE“ erneut scannen.',mem:'Gespeicherte Scans löschen',memw:'Löscht alle im Scanner gespeicherten Scans.',
+  more:'Kopplungen, Standardwerte, Werksreset, Speicher löschen',src:'Quelle: Quick Start Guide des NETUM C750 (Karte V212.22.4).'}:{
   back:'Back to the bridge',steps:['On the phone: remove (“forget”) the scanner from its Bluetooth list.','Scan this code, it clears the stored pairings:','Scan this code, it switches to BLE:','Pull the trigger. The bridge finds the scanner by itself after a few seconds.'],
   hint:'Was the scanner on 2.4 GHz? Then scan “Bluetooth” (%#IFSNO$4) from “Connection” first.',
   next:'Next',prev:'Back',again:'Start over',tap:'Tap a tile to show its code large, on its own.',
   clr:'Clear pairings',clrn:'Forgets all earlier devices.',
   rst:'Factory reset',rstw:'Do not scan by accident! This erases ALL settings. Afterwards everything must be set again, or the scanner runs with factory values (2.4 GHz radio, US keyboard). For the bridge, then scan “Bluetooth” and “BLE”.',
-  more:'Clear pairings and factory reset',src:'Source: NETUM C750 Quick Start Guide (card V212.22.4).'};
+  rest:'Restore defaults',restn:'Your own defaults if saved, otherwise factory.',restw:'Resets the settings. Afterwards scan “Bluetooth” and “BLE” again if needed.',mem:'Clear stored scans',memw:'Erases all scans stored in the scanner.',
+  more:'Pairings, defaults, factory reset, stored scans',src:'Source: NETUM C750 Quick Start Guide (card V212.22.4).'};
  const root=$('codes');root.textContent='';
  const sb=document.createElement('div');sb.className='card';root.appendChild(sb);cstepper(o,sb);
  const tp=document.createElement('p');tp.className='mut';tp.textContent=o.tap;root.appendChild(tp);
@@ -235,9 +265,9 @@ function buildCodes(){
   const t=document.createElement('div');t.className='tiles';g[1].forEach(c=>t.appendChild(ctile(c[0],c[1],c[2])));root.appendChild(t);});
  const dt=document.createElement('details');dt.className='card';const sm=document.createElement('summary');sm.textContent=o.more;dt.appendChild(sm);
  const t=document.createElement('div');t.className='tiles';t.style.marginTop='.6rem';
- const a=ctile('%%ALL-CH',o.clr,o.clrn,true);a.onclick=()=>cshow('%%ALL-CH',o.clr,o.clrn,'');
- const r=ctile('%#IFSNO$B',o.rst,'',true);r.onclick=()=>cshow('%#IFSNO$B',o.rst,'',o.rstw);
- t.appendChild(a);t.appendChild(r);dt.appendChild(t);root.appendChild(dt);
+ [['%%ALL-CH',o.clr,o.clrn,''],['%#IFSNO$B',o.rest,o.restn,o.restw],['%#IFSNO$CR',o.rst,'',o.rstw],['%#*NEW*',o.mem,'',o.memw]].forEach(x=>{
+  const a=ctile(x[0],x[1],x[2],true);a.onclick=()=>cshow(x[0],x[1],x[2],x[3]);t.appendChild(a);});
+ dt.appendChild(t);root.appendChild(dt);
  const so=document.createElement('p');so.className='mut';so.textContent=o.src;root.appendChild(so);
 }
 function msg(t,c){const m=$('msg');m.textContent=t;m.className=c||'';}
@@ -283,9 +313,20 @@ function renderLog(l){
   const x=document.createElement('span');x.className='t'+e.type;x.textContent=ic[e.type]+' '+e.text;  /* textContent: scan codes come from outside */
   li.appendChild(t);li.appendChild(x);u.appendChild(li);});
 }
+async function loadSc(){
+ try{const r=await j('/api/scanner');$('scc').classList.toggle('hide',!r.can);
+  r.items.forEach(i=>{const e=$('sc_'+i.slot);if(i.value&&document.activeElement!==e)e.value=i.value;
+   $('scs_'+i.slot).textContent=i.state==1?tr('waiting for the scanner - pull the trigger'):i.state==2?tr('sent'):'';});}catch(e){}
+}
+async function setSc(slot){
+ const v=$('sc_'+slot).value;if(!v)return;
+ try{const r=await post('/api/scanner',{slot,value:v});
+  msg(r.ok?(r.state==0?tr('Sent to the scanner. It beeps once.'):tr('Saved. It reaches the scanner when it wakes: pull the trigger.')):tr('Failed'),r.ok?'ok':'err');}catch(e){msg(tr('Failed'),'err');}
+ loadSc();
+}
 async function poll(){
  clearTimeout(timer);
- try{if(cur=='ov')render(await j('/api/status'));else if(cur=='lg')renderLog(await j('/api/log'));}catch(e){}
+ try{if(cur=='ov'){render(await j('/api/status'));loadSc();}else if(cur=='lg')renderLog(await j('/api/log'));}catch(e){}
  if(cur=='ov'||cur=='lg')timer=setTimeout(poll,cur=='lg'?2500:3000);
 }
 async function t(what,color){try{const r=await post('/api/test',{what,color,pattern:+$('bpat').value,freq:+$('bfreq').value,vol:+$('bvol').value});return r.ok!==false;}catch(e){msg(tr('Test failed'),'err');return false;}}

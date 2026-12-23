@@ -625,6 +625,53 @@ static esp_err_t h_log(httpd_req_t *req)
     return send_json(req, arr);
 }
 
+static esp_err_t h_scanner_get(httpd_req_t *req)
+{
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON *items = cJSON_AddArrayToObject(o, "items");
+    bool can = false;
+    for (int i = 0; s_cb.scanner_get != NULL; i++) {
+        const char *name = NULL;
+        char val[4];
+        int st = 0;
+        if (!s_cb.scanner_get(i, &name, val, sizeof(val), &st)) {
+            break;
+        }
+        can = true;
+        cJSON *it = cJSON_CreateObject();
+        cJSON_AddStringToObject(it, "slot", name);
+        cJSON_AddStringToObject(it, "value", val);
+        cJSON_AddNumberToObject(it, "state", st);
+        cJSON_AddItemToArray(items, it);
+    }
+    cJSON_AddBoolToObject(o, "can", can);
+    return send_json(req, o);
+}
+
+static esp_err_t h_scanner_post(httpd_req_t *req)
+{
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
+    cJSON *in = read_body(req);
+    cJSON *o = cJSON_CreateObject();
+    int r = -1;
+    if (in != NULL && s_cb.scanner_set != NULL) {
+        const cJSON *sl = cJSON_GetObjectItemCaseSensitive(in, "slot");
+        const cJSON *va = cJSON_GetObjectItemCaseSensitive(in, "value");
+        if (cJSON_IsString(sl) && cJSON_IsString(va)) {
+            r = s_cb.scanner_set(sl->valuestring, va->valuestring);
+        }
+    }
+    cJSON_Delete(in);
+    cJSON_AddBoolToObject(o, "ok", r >= 0);
+    cJSON_AddNumberToObject(o, "state", r);   /* 0 sent, 1 waits for the scanner */
+    return send_json(req, o);
+}
+
 static esp_err_t h_test(httpd_req_t *req)
 {
     if (!allowed(req)) {
@@ -734,6 +781,8 @@ void portal_init(const portal_callbacks_t *cb)
     register_uri("/api/scan", HTTP_GET, h_scan);
     register_uri("/api/config", HTTP_POST, h_post_config);
     register_uri("/api/test", HTTP_POST, h_test);
+    register_uri("/api/scanner", HTTP_GET, h_scanner_get);
+    register_uri("/api/scanner", HTTP_POST, h_scanner_post);
     register_uri("/api/reset", HTTP_POST, h_reset);
     httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, h_redirect);
     ESP_LOGI(TAG, "setup page served on port 80%s",

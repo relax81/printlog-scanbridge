@@ -33,6 +33,9 @@ typedef struct {
     void (*test_beep)(int pattern, int freq, int vol);
     void (*test_led)(uint8_t r, uint8_t g, uint8_t b);
     void (*status)(portal_status_t *out);
+    /* Settings pushed to the scanner itself; see ble_scanner_set(). */
+    int  (*scanner_set)(const char *slot, const char *value);
+    bool (*scanner_get)(int idx, const char **name, char *value, size_t len, int *state);
 } portal_callbacks_t;
 
 /* Starts the web server for the setup page. It stays up for the life of the
