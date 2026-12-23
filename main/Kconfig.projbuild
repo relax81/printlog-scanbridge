@@ -89,3 +89,17 @@ config SCANBRIDGE_WIFI_LAMP_ACTIVE_LOW
         flip than to look up.
 
 endmenu
+
+menu "Setup page"
+
+config SCANBRIDGE_SETUP_BUTTON_GPIO
+    int "Button that opens the setup page when held for 3 s (-1 = none)"
+    default 28 if IDF_TARGET_ESP32C5
+    default 0
+    range -1 48
+    help
+        The BOOT button: GPIO28 on the XIAO ESP32-C5, GPIO0 on ESP32-S3
+        devkits. Held for three seconds while running, it opens the setup
+        hotspot even though WiFi is configured.
+
+endmenu

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>scanbridge setup</title>
+<style>
+body{font:16px system-ui,sans-serif;max-width:34rem;margin:0 auto;padding:1rem;background:#f4f4f6;color:#222}
+h1{font-size:1.3rem;margin:.2rem 0}h2{font-size:1rem;margin:1.4rem 0 .4rem;border-bottom:1px solid #ccc}
+label{display:block;margin:.6rem 0 .1rem;font-size:.9rem}
+input,select,button{font:inherit;width:100%;box-sizing:border-box;padding:.5rem;border:1px solid #aaa;border-radius:6px;background:#fff}
+button{width:auto;background:#2563eb;color:#fff;border:0;padding:.6rem 1rem;margin:.6rem .4rem 0 0}
+button.s{background:#666}button.r{background:#b91c1c}
+.row{display:flex;gap:.6rem}.row>div{flex:1}small{color:#666}
+#msg{margin:.8rem 0;padding:.6rem;border-radius:6px;display:none}
+.ok{background:#dcfce7;display:block!important}.err{background:#fee2e2;display:block!important}
+</style></head><body>
+<h1>scanbridge setup</h1>
+<small id="info"></small>
+<div id="msg"></div>
+
+<h2>WiFi</h2>
+<label>Network name (2.4 GHz)</label>
+<input id="ssid" list="nets" autocomplete="off" autocapitalize="off">
+<datalist id="nets"></datalist>
+<button class="s" type="button" onclick="scan()">Scan for networks</button>
+<label>Password <small id="wp"></small></label>
+<input id="wpass" type="password" autocomplete="off" placeholder="leave empty to keep">
+
+<h2>MQTT broker</h2>
+<label>Address</label>
+<input id="uri" placeholder="mqtt://192.168.1.10:1883" autocapitalize="off">
+<div class="row"><div><label>User</label><input id="muser" autocapitalize="off"></div>
+<div><label>Password <small id="mp"></small></label><input id="mpass" type="password" placeholder="leave empty to keep"></div></div>
+
+<h2>Pins <small>(GPIO number, -1 = not fitted)</small></h2>
+<div class="row"><div><label>Status LED (WS2812)</label><input id="led" type="number" min="-1" max="48"></div>
+<div><label>Colour order</label><select id="rgb"><option value="0">GRB (usual WS2812B)</option><option value="1">RGB</option></select></div></div>
+<div class="row"><div><label>Second LED (external WS2812B)</label><input id="led2" type="number" min="-1" max="48"></div>
+<div><label>Piezo buzzer</label><input id="buzzer" type="number" min="-1" max="48"></div></div>
+<div class="row"><div><label>WiFi lamp (plain LED)</label><input id="lamp" type="number" min="-1" max="48"></div>
+<div><label>Lamp wiring</label><select id="low"><option value="0">active high</option><option value="1">active low</option></select></div></div>
+<small>ESP32-S3-DevKitC-1: the onboard RGB LED is GPIO 38 (board v1.1) or 48 (v1.0), usually RGB order.
+Piezo: GPIO 4 through a transistor. Pins take effect after saving.</small>
+
+<h2>Test (uses the pins currently saved)</h2>
+<button class="s" type="button" onclick="t('beep')">Beep</button>
+<button class="s" type="button" onclick="t('led','red')">LED red</button>
+<button class="s" type="button" onclick="t('led','green')">LED green</button>
+<button class="s" type="button" onclick="t('led','blue')">LED blue</button>
+
+<p><button type="button" onclick="save()">Save and restart</button>
+<button class="r" type="button" onclick="reset()">Forget all settings</button></p>
+
+<script>
+const $=i=>document.getElementById(i);
+function msg(t,c){const m=$('msg');m.textContent=t;m.className=c||'';}
+async function j(u,o){const r=await fetch(u,o);return r.json();}
+async function load(){
+ const c=await j('/api/config');
+ $('info').textContent=c.id+' - '+c.chip+' - firmware '+c.version;
+ for(const k of['ssid','uri','muser','led','led2','buzzer','lamp'])$(k).value=c[k];
+ $('rgb').value=c.rgb?1:0;$('low').value=c.lamp_low?1:0;
+ $('wp').textContent=c.wifi_pass_set?'(one is saved)':'';
+ $('mp').textContent=c.mqtt_pass_set?'(one is saved)':'';
+}
+async function scan(){
+ msg('Scanning...');
+ try{const l=await j('/api/scan');
+  $('nets').innerHTML=l.map(n=>'<option value="'+n.ssid.replace(/"/g,'&quot;')+'">'+n.rssi+' dBm</option>').join('');
+  msg(l.length+' networks found - tap the name field to pick one.','ok');
+ }catch(e){msg('Scan failed, try again.','err');}
+}
+async function post(u,b){return j(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});}
+async function t(what,color){try{await post('/api/test',{what,color});}catch(e){msg('Test failed','err');}}
+async function save(){
+ const b={ssid:$('ssid').value,uri:$('uri').value,muser:$('muser').value,
+  led:+$('led').value,led2:+$('led2').value,buzzer:+$('buzzer').value,lamp:+$('lamp').value,
+  rgb:$('rgb').value==='1',lamp_low:$('low').value==='1'};
+ if($('wpass').value)b.wifi_pass=$('wpass').value;
+ if($('mpass').value)b.mqtt_pass=$('mpass').value;
+ try{const r=await post('/api/config',b);
+  if(r.ok)msg('Saved. The bridge restarts now - reconnect your phone to your normal WiFi.','ok');
+  else msg('Not saved: '+(r.error||'invalid values'),'err');
+ }catch(e){msg('Saved, probably - the bridge is restarting.','ok');}
+}
+async function reset(){
+ if(!confirm('Forget WiFi, MQTT and pin settings?'))return;
+ try{await post('/api/reset',{});}catch(e){}
+ msg('Settings erased. The bridge restarts and opens this setup page again.','ok');
+}
+load();
+</script></body></html>

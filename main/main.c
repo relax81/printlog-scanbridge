@@ -27,6 +27,8 @@
 #include "nvs_flash.h"
 
 #include "battery.h"
+#include "devcfg.h"
+#include "portal.h"
 #include "ble_scanner.h"
 #include "netlink.h"
 #include "updater.h"
@@ -51,16 +53,11 @@ static const char *TAG = "scanbridge";
 /* GPIO and colour order are configurable: the bench S3 devkit had an onboard
  * WS2812 on GPIO48 in RGB order, the production C5 has no addressable LED at
  * all and drives an external one. See main/Kconfig.projbuild. */
-#define LED_GPIO      CONFIG_SCANBRIDGE_LED_GPIO
 #define LED_PULSE_US  120000
+#define LED_COUNT     2     /* the status pixel and an optional external one */
 
-#if CONFIG_SCANBRIDGE_LED_ORDER_RGB
-#define LED_COLOR_FMT LED_STRIP_COLOR_COMPONENT_FMT_RGB
-#else
-#define LED_COLOR_FMT LED_STRIP_COLOR_COMPONENT_FMT_GRB
-#endif
-
-static led_strip_handle_t s_led;
+static led_strip_handle_t s_leds[LED_COUNT];
+static bool s_led_any;
 static esp_timer_handle_t s_led_off_timer;
 /* Pulses fire from the NimBLE host task, the return-to-base from the
  * esp_timer task; the led_strip RMT backend is not safe against overlap. */
@@ -69,12 +66,16 @@ static uint8_t s_base_r, s_base_g, s_base_b;
 
 static void led_show(uint8_t r, uint8_t g, uint8_t b)
 {
-    if (s_led == NULL) {
+    if (!s_led_any) {
         return;
     }
     xSemaphoreTake(s_led_lock, portMAX_DELAY);
-    led_strip_set_pixel(s_led, 0, r, g, b);
-    led_strip_refresh(s_led);
+    for (int i = 0; i < LED_COUNT; i++) {
+        if (s_leds[i] != NULL) {
+            led_strip_set_pixel(s_leds[i], 0, r, g, b);
+            led_strip_refresh(s_leds[i]);
+        }
+    }
     xSemaphoreGive(s_led_lock);
 }
 
@@ -90,11 +91,19 @@ static void led_return(void *arg)
     led_show(s_base_r, s_base_g, s_base_b);
 }
 
-static void led_flash(uint8_t r, uint8_t g, uint8_t b)
+static void led_flash_us(uint8_t r, uint8_t g, uint8_t b, uint64_t us)
 {
+    if (!s_led_any) {
+        return;     /* no pixel, and so no timer either */
+    }
     led_show(r, g, b);
     esp_timer_stop(s_led_off_timer);
-    esp_timer_start_once(s_led_off_timer, LED_PULSE_US);
+    esp_timer_start_once(s_led_off_timer, us);
+}
+
+static void led_flash(uint8_t r, uint8_t g, uint8_t b)
+{
+    led_flash_us(r, g, b, LED_PULSE_US);
 }
 
 #define LED_READY()      led_base(0, 0, 10)    /* dim blue: can answer */
@@ -108,22 +117,38 @@ static void led_flash(uint8_t r, uint8_t g, uint8_t b)
 #define LED_HELD()       led_flash(70, 30, 0)  /* amber: no link, no answer */
 #define LED_LOST()       led_flash(80, 0, 0)   /* red: gone */
 
-static void led_init(void)
+static void led_open(int idx, int gpio)
 {
+    if (gpio < 0) {
+        return;
+    }
     led_strip_config_t cfg = {
-        .strip_gpio_num = LED_GPIO,
+        .strip_gpio_num = gpio,
         .max_leds = 1,
         .led_model = LED_MODEL_WS2812,
-        .color_component_format = LED_COLOR_FMT,
+        .color_component_format = devcfg()->led_rgb
+            ? LED_STRIP_COLOR_COMPONENT_FMT_RGB
+            : LED_STRIP_COLOR_COMPONENT_FMT_GRB,
     };
     led_strip_rmt_config_t rmt = { .resolution_hz = 10 * 1000 * 1000 };
-    if (led_strip_new_rmt_device(&cfg, &rmt, &s_led) != ESP_OK) {
+    if (led_strip_new_rmt_device(&cfg, &rmt, &s_leds[idx]) != ESP_OK) {
         /* Loud, not incidental: with no pixel the device is dark, and dark is
          * supposed to mean broken. A silent success here would make a
          * miswired LED indistinguishable from a dead board. */
-        ESP_LOGE(TAG, "LED init failed on GPIO%d -- running DARK, all visual "
-                      "feedback is gone", LED_GPIO);
-        s_led = NULL;
+        ESP_LOGE(TAG, "LED init failed on GPIO%d -- that pixel stays DARK",
+                 gpio);
+        s_leds[idx] = NULL;
+    }
+}
+
+static void led_init(void)
+{
+    led_open(0, devcfg()->led_gpio);
+    led_open(1, devcfg()->led2_gpio);
+    s_led_any = s_leds[0] != NULL || s_leds[1] != NULL;
+    if (!s_led_any) {
+        ESP_LOGE(TAG, "no LED could be started -- running DARK, all visual "
+                      "feedback is gone");
         return;
     }
     const esp_timer_create_args_t targs = {
@@ -134,7 +159,7 @@ static void led_init(void)
     if (s_led_lock == NULL) {
         /* led_show() would take a null mutex on every state change. */
         ESP_LOGW(TAG, "LED mutex alloc failed; disabling the LED");
-        s_led = NULL;
+        s_led_any = false;
         return;
     }
     LED_NOTREADY();
@@ -240,7 +265,7 @@ static void feedback_show(const uplink_feedback_t *fb)
  */
 #if CONFIG_SCANBRIDGE_WIFI_LAMP
 
-#define LAMP_GPIO       CONFIG_SCANBRIDGE_WIFI_LAMP_GPIO
+#define LAMP_GPIO       (devcfg()->lamp_gpio)
 #define LAMP_PERIOD_MS  500
 
 static esp_timer_handle_t s_lamp_timer;
@@ -248,11 +273,11 @@ static bool s_lamp_lit;
 
 static void lamp_write(bool lit)
 {
-#if CONFIG_SCANBRIDGE_WIFI_LAMP_ACTIVE_LOW
-    gpio_set_level(LAMP_GPIO, lit ? 0 : 1);
-#else
-    gpio_set_level(LAMP_GPIO, lit ? 1 : 0);
-#endif
+    if (devcfg()->lamp_active_low) {
+        gpio_set_level(LAMP_GPIO, lit ? 0 : 1);
+    } else {
+        gpio_set_level(LAMP_GPIO, lit ? 1 : 0);
+    }
 }
 
 /* Polled rather than event-driven: the lamp has to blink anyway, so it needs
@@ -267,8 +292,11 @@ static void lamp_tick(void *arg)
 
 static void wifi_lamp_init(void)
 {
+    if (LAMP_GPIO < 0) {
+        return;
+    }
     const gpio_config_t io = {
-        .pin_bit_mask = 1ULL << LAMP_GPIO,
+        .pin_bit_mask = 1ULL << (unsigned)LAMP_GPIO,
         .mode = GPIO_MODE_OUTPUT,
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -518,6 +546,82 @@ static const uplink_callbacks_t s_uplink_cb = {
     .on_beep = on_beep_request,
 };
 
+/* ------------------------------------------------------------------ */
+/* setup page                                                          */
+
+/*
+ * The setup hotspot opens when it is needed and not otherwise: with no WiFi
+ * configured, when BOOT is held, or when the configured WiFi has not come up
+ * for two minutes (moved house, new router, typo). It is an open network, so
+ * it is not left running on a device that works.
+ */
+#define SETUP_HOLD_MS        3000
+#define SETUP_NO_WIFI_S      120
+
+static void setup_test_beep(void)
+{
+    buzzer_play(2000, 150, 100, 2);
+}
+
+static void setup_test_led(uint8_t r, uint8_t g, uint8_t b)
+{
+    led_flash_us(r, g, b, 1000 * 1000);     /* long enough to look at */
+}
+
+static const portal_callbacks_t s_portal_cb = {
+    .test_beep = setup_test_beep,
+    .test_led = setup_test_led,
+};
+
+static void open_setup(const char *why)
+{
+    if (portal_active()) {
+        return;
+    }
+    ESP_LOGW(TAG, "opening the setup page (%s)", why);
+    portal_start(&s_portal_cb);
+    led_flash_us(60, 0, 60, 1500 * 1000);
+}
+
+static void setup_task(void *arg)
+{
+    (void)arg;
+    const int pin = CONFIG_SCANBRIDGE_SETUP_BUTTON_GPIO;
+    if (pin >= 0) {
+        const gpio_config_t io = {
+            .pin_bit_mask = 1ULL << (unsigned)pin,
+            .mode = GPIO_MODE_INPUT,
+            .pull_up_en = GPIO_PULLUP_ENABLE,
+        };
+        gpio_config(&io);
+    }
+
+    int held_ms = 0;
+    int no_wifi_s = 0;
+    int ticks = 0;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+        if (pin >= 0 && gpio_get_level(pin) == 0) {
+            held_ms += 100;
+            if (held_ms == SETUP_HOLD_MS) {
+                open_setup("BOOT button held");
+            }
+        } else {
+            held_ms = 0;
+        }
+        if (++ticks < 10) {
+            continue;
+        }
+        ticks = 0;
+        if (netlink_is_up()) {
+            no_wifi_s = 0;
+        } else if (strlen(devcfg()->wifi_ssid) > 0 &&
+                   ++no_wifi_s == SETUP_NO_WIFI_S) {
+            open_setup("WiFi not reachable");
+        }
+    }
+}
+
 /*
  * One line per subsystem every 20 s. Without it a live-but-silent system and
  * a wedged one produce identical output: nothing.
@@ -561,6 +665,8 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(err);
 
+    devcfg_load();
+
     led_init();
     wifi_lamp_init();
     buzzer_init();
@@ -579,6 +685,10 @@ void app_main(void)
     updater_init(&s_updater_cb);
 
     netlink_start();
+    if (strlen(devcfg()->wifi_ssid) == 0) {
+        open_setup("no WiFi configured");
+    }
+    xTaskCreate(setup_task, "setup", 3072, NULL, 1, NULL);
     uplink_start(&s_uplink_cb);
 
     BaseType_t ok = xTaskCreate(heartbeat_task, "heartbeat", 3072, NULL, 1,

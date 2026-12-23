@@ -1,7 +1,7 @@
 menu "Buzzer (piezo)"
 
 config SCANBRIDGE_BUZZER_GPIO
-    int "Buzzer GPIO (-1 = no buzzer)"
+    int "Default buzzer GPIO (-1 = no buzzer)"
     default -1
     range -1 48
     help
@@ -12,6 +12,9 @@ config SCANBRIDGE_BUZZER_GPIO
         The device only beeps when the backend asks it to (a "beep" in a
         verdict, or {"cmd":"beep"} on the config topic). It never beeps by
         itself: the scanner already confirms a good scan on its own.
+
+        This is only the default: the setup page stores the real pin on the
+        device.
 
         -1 compiles the buzzer out of the picture: beep requests are
         accepted and ignored. On the ESP32-S3 devkit GPIO4 is a safe choice.
