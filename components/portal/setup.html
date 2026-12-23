@@ -8,10 +8,11 @@ h1{font-size:1.3rem;margin:.2rem 0}h2{font-size:1rem;margin:1.4rem 0 .4rem;borde
 label{display:block;margin:.6rem 0 .1rem;font-size:.9rem}
 input,select,button{font:inherit;width:100%;box-sizing:border-box;padding:.5rem;border:1px solid #aaa;border-radius:6px;background:#fff}
 button{width:auto;background:#2563eb;color:#fff;border:0;padding:.6rem 1rem;margin:.6rem .4rem 0 0}
-button.s{background:#666}button.r{background:#b91c1c}
+button.s{background:#fff;color:#2563eb;border:2px solid #2563eb;padding:.5rem .9rem}button.r{background:#b91c1c}
+#nets{margin-top:.5rem}#nets button{display:block;width:100%;text-align:left;margin:.25rem 0;background:#fff;color:#222;border:1px solid #aaa;padding:.6rem}#nets small{float:right}
 .row{display:flex;gap:.6rem}.row>div{flex:1}small{color:#666}
 #msg{margin:.8rem 0;padding:.6rem;border-radius:6px;display:none}
-.ok{background:#dcfce7;display:block!important}.err{background:#fee2e2;display:block!important}
+.info{background:#e0e7ff;display:block!important}.ok{background:#dcfce7;display:block!important}.err{background:#fee2e2;display:block!important}
 </style></head><body>
 <h1>scanbridge setup</h1>
 <small id="info"></small>
@@ -19,9 +20,9 @@ button.s{background:#666}button.r{background:#b91c1c}
 
 <h2>WiFi</h2>
 <label>Network name (2.4 GHz)</label>
-<input id="ssid" list="nets" autocomplete="off" autocapitalize="off">
-<datalist id="nets"></datalist>
-<button class="s" type="button" onclick="scan()">Scan for networks</button>
+<input id="ssid" autocomplete="off" autocapitalize="off">
+<div id="nets"></div>
+<button class="s" type="button" onclick="scan(true)">Scan for networks</button>
 <label>Password <small id="wp"></small></label>
 <input id="wpass" type="password" autocomplete="off" placeholder="leave empty to keep">
 
@@ -62,12 +63,24 @@ async function load(){
  $('wp').textContent=c.wifi_pass_set?'(one is saved)':'';
  $('mp').textContent=c.mqtt_pass_set?'(one is saved)':'';
 }
-async function scan(){
- msg('Scanning...');
- try{const l=await j('/api/scan');
-  $('nets').innerHTML=l.map(n=>'<option value="'+n.ssid.replace(/"/g,'&quot;')+'">'+n.rssi+' dBm</option>').join('');
-  msg(l.length+' networks found - tap the name field to pick one.','ok');
- }catch(e){msg('Scan failed, try again.','err');}
+function render(l){
+ const box=$('nets');box.textContent='';
+ l.forEach(n=>{const b=document.createElement('button');b.type='button';
+  b.textContent=n.ssid;const sm=document.createElement('small');sm.textContent=n.rssi+' dBm';b.appendChild(sm);
+  b.onclick=()=>{$('ssid').value=n.ssid;$('wpass').focus();};box.appendChild(b);});
+}
+async function scan(fresh){
+ if(fresh)msg('Scanning... the page may stall for a moment.','info');
+ let tries=0;
+ for(;;){
+  try{
+   const r=await j('/api/scan'+(fresh&&tries===0?'?rescan=1':''));
+   render(r.nets);
+   if(!r.busy){if(fresh)msg(r.nets.length+' networks found - tap one.','ok');return;}
+  }catch(e){}
+  if(++tries>20){msg('Scan did not finish, try again.','err');return;}
+  await new Promise(x=>setTimeout(x,1500));
+ }
 }
 async function post(u,b){return j(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});}
 async function t(what,color){try{await post('/api/test',{what,color});}catch(e){msg('Test failed','err');}}
@@ -87,5 +100,5 @@ async function reset(){
  try{await post('/api/reset',{});}catch(e){}
  msg('Settings erased. The bridge restarts and opens this setup page again.','ok');
 }
-load();
+load();scan(false);
 </script></body></html>
