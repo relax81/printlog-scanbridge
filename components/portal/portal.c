@@ -280,6 +280,13 @@ static esp_err_t h_get_config(httpd_req_t *req)
     cJSON_AddNumberToObject(o, "led", c->led_gpio);
     cJSON_AddBoolToObject(o, "rgb", c->led_rgb);
     cJSON_AddNumberToObject(o, "led2", c->led2_gpio);
+    {
+        char idc[24], def[48];
+        own_id(idc, sizeof(idc));
+        snprintf(def, sizeof(def), "scanbridge/%s", idc);
+        cJSON_AddStringToObject(o, "topic_default", def);
+        cJSON_AddStringToObject(o, "topic", c->mqtt_topic[0] ? c->mqtt_topic : def);
+    }
     cJSON_AddNumberToObject(o, "led_mode", c->led_mode);
     cJSON_AddNumberToObject(o, "led_bright", c->led_bright);
     cJSON_AddNumberToObject(o, "buzzer", c->buzzer_gpio);
@@ -476,6 +483,23 @@ static esp_err_t h_post_config(httpd_req_t *req)
      * password left empty, stays as it was. */
     devcfg_t c = *devcfg();
     take_str(in, "ssid", c.wifi_ssid, sizeof(c.wifi_ssid));
+    {
+        const cJSON *tv = cJSON_GetObjectItemCaseSensitive(in, "topic");
+        if (cJSON_IsString(tv)) {
+            char idc[24], def[48];
+            own_id(idc, sizeof(idc));
+            snprintf(def, sizeof(def), "scanbridge/%s", idc);
+            /* The default is stored as empty, so it keeps following the id. */
+            if (strlen(tv->valuestring) >= sizeof(c.mqtt_topic)) {
+                cJSON_AddBoolToObject(out, "ok", false);
+                cJSON_AddStringToObject(out, "error", "topic too long");
+                cJSON_Delete(in);
+                return send_json(req, out);
+            }
+            strlcpy(c.mqtt_topic, strcmp(tv->valuestring, def) == 0 ? "" : tv->valuestring,
+                    sizeof(c.mqtt_topic));
+        }
+    }
     take_str(in, "wifi_pass", c.wifi_pass, sizeof(c.wifi_pass));
     take_str(in, "uri", c.mqtt_uri, sizeof(c.mqtt_uri));
     take_str(in, "muser", c.mqtt_user, sizeof(c.mqtt_user));
@@ -511,7 +535,7 @@ static esp_err_t h_post_config(httpd_req_t *req)
     }
     cJSON_AddBoolToObject(out, "ok", false);
     cJSON_AddStringToObject(out, "error",
-        "check the pins (each used once, -1 to 48) and the MQTT address "
+        "check the pins (each used once, -1 to 48), the MQTT topic (no spaces, + or #) and the MQTT address "
         "(mqtt://host:1883)");
     return send_json(req, out);
 }

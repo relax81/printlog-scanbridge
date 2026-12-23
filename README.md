@@ -1,19 +1,55 @@
 # scanbridge
 
-ESP32 firmware that bridges a ScanAvenger SA1100 barcode scanner from BLE to MQTT and documents its GATT protocol.
-
-Firmware for an ESP32 that bridges a **ScanAvenger SA1100** barcode scanner
-from BLE to MQTT over WiFi, so a scan reaches a backend and its accept/reject
-verdict reaches the operator without a phone in the middle.
-
-It is not a data logger. Every scan owes an answer, and that premise shapes the
-whole design; see [docs/decisions.md](docs/decisions.md).
+A small ESP32 that connects a **Bluetooth barcode scanner** to **MQTT** over
+WiFi, and brings an answer back: a colour on a LED and, if you want, a beep.
+No phone, PC or app in the middle.
 
 ```
-[SA1100] --BLE--> [ESP32] --MQTT--> [backend]
-                     |                  |
-                  LED feedback  <---- verdict
+[scanner] --BLE--> [ESP32] --MQTT--> [your backend]
+                      |                    |
+              LED + buzzer  <---- verdict (optional)
 ```
+
+It started as the scanner for [printlog](https://github.com/relax81/printlog)
+(scan a filament spool, then a printer or shelf, and the spool is moved), and
+printlog is what the defaults are set up for. But nothing in the bridge knows
+about printlog: it publishes every scan as JSON to a topic you choose, and it
+shows whatever colour a reply on another topic asks for. Home Assistant,
+Node-RED, a script with `mosquitto_sub`, an inventory or a checkout desk all
+work the same way.
+
+<p>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/uebersicht-dark.png"><img alt="Setup page, overview tab" src="docs/images/uebersicht-light.png" width="49%"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/log-dark.png"><img alt="Setup page, log tab" src="docs/images/log-light.png" width="49%"></picture>
+</p>
+
+*The page the bridge serves on your network (example data).*
+
+## What you get
+
+- **Flash from the browser, set up on the device.** A web flasher writes the
+  firmware over USB; WiFi, MQTT broker, **MQTT topic**, pins, LED mode and
+  buzzer are set on the board's own page, never in code. See
+  [Web flasher and setup page](#web-flasher-and-setup-page).
+- **Live status page**: scanner connected (with battery), WiFi signal, broker,
+  the last scans in a log, English and German, light and dark.
+- **Feedback at the scanner**: status LED (onboard or an external WS2812B) and a
+  piezo buzzer, both optional and adjustable.
+- **A page of scanner setting codes** to scan from the screen (NETUM C750), so
+  switching the scanner to Bluetooth/BLE or back needs no manual.
+- **Updates keep your settings.**
+- **Any MQTT backend.** One JSON message per scan; the reply is optional.
+
+## Use it without printlog
+
+1. Flash it and open the setup page (see below).
+2. Under MQTT, enter your broker and, if you like, your own **base topic**,
+   for example `shop/desk1`. The pre-filled `scanbridge/<id>` is what printlog
+   expects, so leave it alone for printlog.
+3. Subscribe to `<base topic>/scan` and read the JSON, for example:
+   `mosquitto_sub -t 'shop/desk1/scan'`.
+4. To answer, publish to `<base topic>/verdict` (colour, blink, optional beep);
+   see [Topics](#topics). Skip this if you only want to collect scans.
 
 ## Hardware
 
@@ -180,7 +216,9 @@ enough to identify a site, and a BSSID is enough to geolocate one.
 ## Topics
 
 The device names itself from its MAC (`scanbridge-a1b2c3`) and owns five
-topics:
+topics under a base topic. The base topic is `scanbridge/<id>` unless you
+change it on the setup page (MQTT section; no spaces, `+`, `#` or `$`, up to
+48 characters). The table shows the default:
 
 | Topic | Direction | QoS | Retained |
 |---|---|---|---|

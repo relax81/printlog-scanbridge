@@ -17,6 +17,7 @@ typedef struct {
     char wifi_ssid[33];
     char wifi_pass[65];
     char mqtt_uri[128];
+    char mqtt_topic[49]; /* base topic; empty = scanbridge/<id> (printlog) */
     char mqtt_user[65];
     char mqtt_pass[65];
     int  led_gpio;       /* status WS2812 (onboard or external) */
