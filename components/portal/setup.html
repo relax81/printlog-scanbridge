@@ -9,9 +9,11 @@ label{display:block;margin:.6rem 0 .1rem;font-size:.9rem}
 input,select,button{font:inherit;width:100%;box-sizing:border-box;padding:.5rem;border:1px solid #aaa;border-radius:6px;background:#fff}
 button{width:auto;background:#2563eb;color:#fff;border:0;padding:.6rem 1rem;margin:.6rem .4rem 0 0}
 button.s{background:#fff;color:#2563eb;border:2px solid #2563eb;padding:.5rem .9rem}button.r{background:#b91c1c}
+button:active{transform:scale(.96);filter:brightness(.85)}button:disabled{opacity:.7}
+button.okf{background:#16a34a!important;color:#fff!important;border-color:#16a34a!important}button.errf{background:#dc2626!important;color:#fff!important;border-color:#dc2626!important}
 #nets{margin-top:.5rem}#nets button{display:block;width:100%;text-align:left;margin:.25rem 0;background:#fff;color:#222;border:1px solid #aaa;padding:.6rem}#nets small{float:right}
 .row{display:flex;gap:.6rem}.row>div{flex:1}small{color:#666}
-#msg{margin:.8rem 0;padding:.6rem;border-radius:6px;display:none}
+#msg{margin:.8rem 0;padding:.6rem;border-radius:6px;display:none;position:sticky;top:.4rem;z-index:5;box-shadow:0 2px 6px #0002}
 .info{background:#e0e7ff;display:block!important}.ok{background:#dcfce7;display:block!important}.err{background:#fee2e2;display:block!important}
 </style></head><body>
 <h1>scanbridge setup</h1>
@@ -23,7 +25,7 @@ button.s{background:#fff;color:#2563eb;border:2px solid #2563eb;padding:.5rem .9
 <label>Network name (2.4 GHz)</label>
 <input id="ssid" autocomplete="off" autocapitalize="off">
 <div id="nets"></div>
-<button class="s" type="button" onclick="scan(true)">Scan for networks</button>
+<button class="s" type="button" onclick="fb(this,()=>scan(true),'Found')">Scan for networks</button>
 <label>Password <small id="wp"></small></label>
 <input id="wpass" type="password" autocomplete="off" placeholder="leave empty to keep">
 
@@ -45,10 +47,10 @@ button.s{background:#fff;color:#2563eb;border:2px solid #2563eb;padding:.5rem .9
 Piezo: GPIO 4 through a transistor. Pins take effect after saving.</small>
 
 <h2>Test (uses the pins currently saved)</h2>
-<button class="s" type="button" onclick="t('beep')">Beep</button>
-<button class="s" type="button" onclick="t('led','red')">LED red</button>
-<button class="s" type="button" onclick="t('led','green')">LED green</button>
-<button class="s" type="button" onclick="t('led','blue')">LED blue</button>
+<button class="s" type="button" onclick="fb(this,()=>t('beep'),'Sent')">Beep</button>
+<button class="s" type="button" onclick="fb(this,()=>t('led','red'),'Sent')">LED red</button>
+<button class="s" type="button" onclick="fb(this,()=>t('led','green'),'Sent')">LED green</button>
+<button class="s" type="button" onclick="fb(this,()=>t('led','blue'),'Sent')">LED blue</button>
 
 <h2>Setup page password <small id="upw"></small></h2>
 <label>Password for this page (empty = none)</label>
@@ -57,11 +59,19 @@ Piezo: GPIO 4 through a transistor. Pins take effect after saving.</small>
 <small>The page is always reachable on your home network at this device's address. With a password, your browser asks for it (any user name).
 Forgotten? Hold BOOT for 10 seconds: the password is cleared and the board restarts.</small>
 
-<p><button type="button" onclick="save()">Save and restart</button>
-<button class="r" type="button" onclick="reset()">Forget all settings</button></p>
+<p><button type="button" onclick="fb(this,save,'Saved')">Save and restart</button>
+<button class="r" type="button" onclick="fb(this,reset,'Erased')">Forget all settings</button></p>
 
 <script>
 const $=i=>document.getElementById(i);
+async function fb(btn,fn,okText){
+ const old=btn.textContent;btn.disabled=true;btn.textContent='Working...';
+ let good=true;
+ try{const r=await fn();if(r===false)good=false;}catch(e){good=false;}
+ btn.disabled=false;btn.textContent=good?(okText||'Done'):'Failed';
+ btn.classList.add(good?'okf':'errf');
+ setTimeout(()=>{btn.textContent=old;btn.classList.remove('okf','errf');},1600);
+}
 function msg(t,c){const m=$('msg');m.textContent=t;m.className=c||'';}
 async function j(u,o){const r=await fetch(u,o);return r.json();}
 async function load(){
@@ -86,14 +96,14 @@ async function scan(fresh){
   try{
    const r=await j('/api/scan'+(fresh&&tries===0?'?rescan=1':''));
    render(r.nets);
-   if(!r.busy){if(fresh)msg(r.nets.length+' networks found - tap one.','ok');return;}
+   if(!r.busy){if(fresh)msg(r.nets.length+' networks found - tap one.','ok');return true;}
   }catch(e){}
-  if(++tries>20){msg('Scan did not finish, try again.','err');return;}
+  if(++tries>20){msg('Scan did not finish, try again.','err');return false;}
   await new Promise(x=>setTimeout(x,1500));
  }
 }
 async function post(u,b){return j(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});}
-async function t(what,color){try{await post('/api/test',{what,color});}catch(e){msg('Test failed','err');}}
+async function t(what,color){try{const r=await post('/api/test',{what,color});return r.ok!==false;}catch(e){msg('Test failed','err');return false;}}
 async function save(){
  const b={ssid:$('ssid').value,uri:$('uri').value,muser:$('muser').value,
   led:+$('led').value,led2:+$('led2').value,buzzer:+$('buzzer').value,lamp:+$('lamp').value,
@@ -103,12 +113,12 @@ async function save(){
  if($('uipass').value)b.ui_pass=$('uipass').value;
  if($('uiclr').checked)b.ui_pass_clear=true;
  try{const r=await post('/api/config',b);
-  if(r.ok)msg('Saved. The bridge restarts now - reconnect your phone to your normal WiFi.','ok');
-  else msg('Not saved: '+(r.error||'invalid values'),'err');
- }catch(e){msg('Saved, probably - the bridge is restarting.','ok');}
+  if(r.ok){msg('Saved. The bridge restarts now - reconnect your phone to your normal WiFi.','ok');return true;}
+  msg('Not saved: '+(r.error||'invalid values'),'err');return false;
+ }catch(e){msg('Saved, probably - the bridge is restarting.','ok');return true;}
 }
 async function reset(){
- if(!confirm('Forget WiFi, MQTT and pin settings?'))return;
+ if(!confirm('Forget WiFi, MQTT and pin settings?'))return false;
  try{await post('/api/reset',{});}catch(e){}
  msg('Settings erased. The bridge restarts and opens this setup page again.','ok');
 }
