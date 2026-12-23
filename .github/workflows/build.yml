@@ -4,6 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   firmware:
@@ -20,3 +21,54 @@ jobs:
           esp_idf_version: v6.0.2
           target: ${{ matrix.target }}
           path: .
+          command: idf.py build merge-bin -o merged.bin
+      - name: Collect images
+        run: |
+          mkdir -p out
+          cp build/merged.bin out/${{ matrix.target }}.bin
+          cp build/scanbridge.bin out/${{ matrix.target }}-ota.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.target }}
+          path: out/*
+
+  # The web flasher: a static page plus the images it flashes. Built on every
+  # run so a pull request shows whether the page still assembles; only master
+  # is published.
+  site:
+    needs: firmware
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: firmware-*
+          merge-multiple: true
+          path: firmware
+      - name: Assemble the site
+        run: |
+          mkdir -p public/firmware
+          cp site/index.html public/
+          cp firmware/esp32s3.bin firmware/esp32c5.bin public/firmware/
+          cp firmware/esp32s3-ota.bin firmware/esp32c5-ota.bin public/firmware/
+          VERSION="$(git rev-parse --short HEAD)"
+          sed "s/__VERSION__/${VERSION}/" site/manifest.template.json > public/manifest.json
+          sed -i "s/__VERSION__/${VERSION}/" public/index.html
+          touch public/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: site
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>printlog scan-bridge - web flasher</title>
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+body{font:16px/1.5 system-ui,sans-serif;max-width:42rem;margin:0 auto;padding:1.2rem;color:#222;background:#f6f6f8}
+h1{font-size:1.5rem;margin-bottom:.2rem}h2{font-size:1.1rem;margin-top:1.8rem}
+.card{background:#fff;border:1px solid #ddd;border-radius:10px;padding:1rem 1.2rem;margin:1rem 0}
+esp-web-install-button button{font:inherit;background:#2563eb;color:#fff;border:0;border-radius:8px;padding:.7rem 1.2rem;cursor:pointer}
+small,.muted{color:#666}code{background:#eee;padding:.1rem .3rem;border-radius:4px}
+</style></head><body>
+
+<h1>printlog scan-bridge</h1>
+<p class="muted">Firmware for the ESP32 that carries barcode scans from a BLE scanner to MQTT.
+Build <code>__VERSION__</code>. &middot; <a href="https://github.com/relax81/printlog-scanbridge">Source</a></p>
+
+<div class="card">
+<h2 style="margin-top:0">1. Flash</h2>
+<p>Plug the board into this computer with USB, then press the button and pick the serial port.
+Works in Chrome, Edge and Opera on a computer (not on a phone, not in Firefox).</p>
+<esp-web-install-button manifest="manifest.json">
+  <span slot="unsupported">This browser cannot flash over USB. Use Chrome, Edge or Opera on a computer.</span>
+  <span slot="not-allowed">The page must be opened over https.</span>
+</esp-web-install-button>
+<p><small>ESP32-S3 (DevKitC-1 and compatible, 8 MB flash or more) and ESP32-C5.
+On a two-port board use the one marked UART/COM if the other is not listed.
+A tick-box offers to erase the board first; that also forgets saved settings.</small></p>
+</div>
+
+<div class="card">
+<h2 style="margin-top:0">2. Set up WiFi, MQTT and pins</h2>
+<ol>
+<li>After flashing, the board opens a WiFi network called <code>scanbridge-xxxxxx-setup</code>.
+The LED flashes purple.</li>
+<li>Join it with your phone or laptop. A sign-in page opens by itself;
+if not, browse to <code>http://192.168.4.1/</code>.</li>
+<li>Choose your home WiFi (2.4 GHz), enter the MQTT broker address and login,
+and, if you like, the pins for the LED, an external WS2812B and a piezo buzzer.</li>
+<li>Press <b>Save and restart</b>. Nothing needs to be compiled or edited.</li>
+</ol>
+<p><small>Later: hold the BOOT button for 3 seconds to open the setup page again.
+It also opens by itself if the saved WiFi cannot be reached for two minutes.</small></p>
+</div>
+
+<div class="card">
+<h2 style="margin-top:0">Deutsch</h2>
+<p><b>1.</b> Board per USB anschlie&szlig;en, oben auf den Knopf klicken, Port w&auml;hlen (Chrome/Edge am Computer).
+<b>2.</b> Danach macht das Board das WLAN <code>scanbridge-xxxxxx-setup</code> auf (LED blinkt lila).
+Mit dem Handy verbinden, die Seite &ouml;ffnet sich von selbst (sonst <code>http://192.168.4.1/</code>),
+dort WLAN, MQTT-Adresse/Login und die Pins eintragen und speichern.
+Sp&auml;ter: BOOT-Taste 3 Sekunden halten, um die Seite wieder zu &ouml;ffnen.</p>
+</div>
+
+<p class="muted"><small>Updates later work over the air through MQTT (see the README); the
+<code>*-ota.bin</code> files in <a href="firmware/esp32s3-ota.bin">firmware/</a> are the images for that.</small></p>
+</body></html>
