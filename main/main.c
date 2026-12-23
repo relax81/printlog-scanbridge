@@ -645,6 +645,8 @@ static const portal_callbacks_t s_portal_cb = {
     .test_beep = setup_test_beep,
     .test_led = setup_test_led,
     .status = setup_status,
+    .scanner_set = ble_scanner_set,
+    .scanner_get = ble_scanner_setting,
 };
 
 static void open_setup(const char *why)

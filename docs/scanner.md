@@ -296,7 +296,7 @@ from the bridge that were not before. From NETUM's Android BLE SDK
 
 | | |
 |---|---|
-| `$RF#ST00` | never sleep (`$RF#ST02` = 1 min, the default) |
+| `$RF#ST00` | never sleep (`$RF#ST02` = 1 min, `$RF#ST06` = 3 min) |
 | `%BAT_VOL#` | battery level -- belongs in the health topic |
 | `%SCANTM#n#` | soft trigger, n = 1-7 seconds -- a scan fired from the host |
 | `$SW#VER` | firmware version |
@@ -318,6 +318,34 @@ Idle sleep is left on deliberately. The scanner reattaches within a couple of
 seconds of a trigger pull, which makes the one-minute sleep free battery
 rather than an inconvenience, and every wake refreshes the battery reading
 anyway.
+
+### Settings from the setup page
+
+The setup page's *Scanner settings* tile writes the setting barcodes below to
+that command characteristic, so volume, pitch, vibration and sleep time can be
+changed without scanning anything. Only this fixed list is accepted, one
+command at a time with a pause, because the scanner beeps for each. It cannot
+report the current values, so the page shows only what was sent since the
+bridge started, and a change made while the scanner sleeps waits until it
+links again. Untested on the device at the time of writing: the codes are the
+manual's (v1.0.0, 2026-06-27), the transport is the one `%BAT_VOL#` already
+uses.
+
+| slot | values |
+|---|---|
+| volume | `$BUZZ#0` mute, `#1` loud, `#2` medium, `#3` quiet |
+| pitch | `$BUZZ#4` high, `#5` low |
+| vibration | `$MOTO#0` off, `#1` on (not every model has the motor) |
+| sleep | `$RF#ST` + `02` 1 min, `06` 3 min, `10` 5 min, `20` 10 min, `60` 30 min, `<0` 1 h, `H0` 2 h, `00` never |
+
+The manual lists **3 minutes** as the sleep default; the 1 minute mentioned
+above is what this unit was measured doing earlier. Other codes from the manual
+are on the setup page's Codes tab: `%%0AS` (stay awake while connected, a
+toggle), `%%0H8` (trigger hold 8 s switches radio, a toggle), `%#IFSNO$CS`
+(save your own defaults; `%#IFSNO$B` then restores them, and `%#IFSNO$CR` is
+the real factory reset) and the stored-scan memory (`%AutoSav#On`, `%#TXMEM`,
+`%#+TCNT`, `%#*NEW*`). Resets, un-pairing and interface changes are not offered
+as buttons because the link drops while they run.
 
 ### Sources
 

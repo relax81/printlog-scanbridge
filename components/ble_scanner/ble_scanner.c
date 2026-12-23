@@ -113,6 +113,83 @@ static uint32_t s_link_s;           /* how long the previous link lasted */
 static uint8_t  s_disc_reason;      /* HCI reason of the last disconnect */
 
 /* ------------------------------------------------------------------ */
+/* scanner settings over the command characteristic (C750 only)        */
+/*
+ * The C750 takes its setting barcodes as text written to the command
+ * characteristic, the same way %BAT_VOL# works. Only a fixed set is allowed,
+ * so the setup page cannot be used to push arbitrary strings at the scanner.
+ *
+ * The scanner keeps these settings itself and never reports them back, so the
+ * bridge does not know what is set now. It only remembers what it sent since
+ * boot (state 2) and what is waiting for the scanner to wake (state 1). A
+ * sleeping scanner cannot be written to; the value waits for the next link.
+ * The commands go out one at a time with a pause: the scanner beeps for each.
+ */
+#define CMD_SLOTS 4
+typedef struct {
+    const char *name;     /* what the setup page calls it */
+    const char *prefix;   /* the barcode text before the value */
+    const char *values;   /* allowed values, space separated */
+} cmd_slot_t;
+
+static const cmd_slot_t s_slots[CMD_SLOTS] = {
+    { "volume",    "$BUZZ#", "0 1 2 3" },                        /* mute, loud, medium, quiet */
+    { "pitch",     "$BUZZ#", "4 5" },                            /* high, low */
+    { "vibration", "$MOTO#", "0 1" },
+    { "sleep",     "$RF#ST", "02 06 10 20 60 <0 H0 00" },        /* 1 3 5 10 30 min, 1 h, 2 h, never */
+};
+static volatile uint8_t s_cmd_state[CMD_SLOTS];   /* 0 nothing, 1 waiting, 2 sent */
+static char             s_cmd_val[CMD_SLOTS][4];
+static esp_timer_handle_t s_cmd_timer;
+
+static void cmd_flush(void *arg)
+{
+    (void)arg;
+    if (!s_linked || s_conn_handle == BLE_HS_CONN_HANDLE_NONE || s_tx_val_handle == 0) {
+        return;   /* the next link kicks it again */
+    }
+    for (int i = 0; i < CMD_SLOTS; i++) {
+        if (s_cmd_state[i] != 1) {
+            continue;
+        }
+        char buf[16];
+        int n = snprintf(buf, sizeof(buf), "%s%s", s_slots[i].prefix, s_cmd_val[i]);
+        int rc = ble_gattc_write_no_rsp_flat(s_conn_handle, s_tx_val_handle, buf, (uint16_t)n);
+        if (rc == 0) {
+            s_cmd_state[i] = 2;
+            ESP_LOGI(TAG, "scanner setting sent: %s", buf);
+        } else {
+            ESP_LOGW(TAG, "scanner setting %s failed: %d", buf, rc);
+        }
+        for (int j = i + 1; j < CMD_SLOTS; j++) {
+            if (s_cmd_state[j] == 1) {
+                esp_timer_start_once(s_cmd_timer, 900 * 1000);
+                break;
+            }
+        }
+        return;
+    }
+}
+
+static void cmd_kick(uint64_t delay_us)
+{
+    if (s_cmd_timer != NULL) {
+        esp_timer_stop(s_cmd_timer);
+        esp_timer_start_once(s_cmd_timer, delay_us);
+    }
+}
+
+static void cmd_kick_if_pending(void)
+{
+    for (int i = 0; i < CMD_SLOTS; i++) {
+        if (s_cmd_state[i] == 1) {
+            cmd_kick(2000 * 1000);   /* after the battery query */
+            return;
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
 /* battery                                                             */
 /*
  * The reply to %BAT_VOL# arrives on the notify characteristic, in the same
@@ -508,6 +585,7 @@ static int on_cccd_read(uint16_t conn, const struct ble_gatt_error *err,
                              (uint64_t)CONFIG_BLE_SCANNER_BATTERY_INTERVAL_S
                              * 1000000ULL);
 #endif
+    cmd_kick_if_pending();
     return 0;
 }
 
@@ -902,6 +980,10 @@ void ble_scanner_start(const ble_scanner_callbacks_t *cb)
     };
     ESP_ERROR_CHECK(esp_timer_create(&bargs, &s_bat_timer));
 #endif
+    const esp_timer_create_args_t cargs = {
+        .callback = cmd_flush, .name = "ble_cmd",
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&cargs, &s_cmd_timer));
 
     ESP_LOGI(TAG, "build: NIMBLE_BLE_SM=%d SM_LEGACY=%d SM_SC=%d",
              NIMBLE_BLE_SM, MYNEWT_VAL(BLE_SM_LEGACY), MYNEWT_VAL(BLE_SM_SC));
@@ -929,6 +1011,67 @@ void ble_scanner_start(const ble_scanner_callbacks_t *cb)
 
     nimble_port_freertos_init(host_task);
 }
+
+
+#if CONFIG_BLE_SCANNER_PROFILE_NETUM_C750
+int ble_scanner_set(const char *slot, const char *value)
+{
+    for (int i = 0; i < CMD_SLOTS; i++) {
+        if (slot == NULL || strcmp(slot, s_slots[i].name) != 0) {
+            continue;
+        }
+        if (value == NULL || strlen(value) == 0 || strlen(value) > 2) {
+            return -1;
+        }
+        /* Whole-word match against the allowed list. */
+        const char *p = s_slots[i].values;
+        bool ok = false;
+        while (*p) {
+            const char *e = strchr(p, ' ');
+            size_t n = e ? (size_t)(e - p) : strlen(p);
+            if (n == strlen(value) && strncmp(p, value, n) == 0) {
+                ok = true;
+                break;
+            }
+            p += n + (e ? 1 : 0);
+        }
+        if (!ok) {
+            return -1;
+        }
+        strlcpy(s_cmd_val[i], value, sizeof(s_cmd_val[i]));
+        s_cmd_state[i] = 1;
+        if (s_linked) {
+            cmd_kick(100 * 1000);
+            return 0;
+        }
+        return 1;
+    }
+    return -1;
+}
+
+bool ble_scanner_setting(int idx, const char **name, char *value, size_t len, int *state)
+{
+    if (idx < 0 || idx >= CMD_SLOTS) {
+        return false;
+    }
+    *name = s_slots[idx].name;
+    *state = s_cmd_state[idx];
+    strlcpy(value, *state ? s_cmd_val[idx] : "", len);
+    return true;
+}
+#else
+int ble_scanner_set(const char *slot, const char *value)
+{
+    (void)slot; (void)value;
+    return -1;
+}
+
+bool ble_scanner_setting(int idx, const char **name, char *value, size_t len, int *state)
+{
+    (void)idx; (void)name; (void)value; (void)len; (void)state;
+    return false;
+}
+#endif
 
 bool ble_scanner_is_linked(void)
 {
