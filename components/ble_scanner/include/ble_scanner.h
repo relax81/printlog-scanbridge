@@ -58,6 +58,10 @@ bool ble_scanner_is_linked(void);
  * Always writes something. Safe from any task. */
 void ble_scanner_status(char *out, size_t len);
 
+/* Link state as numbers: state 0 = never found since start, 1 = connected,
+ * 2 = asleep or away; seen_s = seconds since it was last seen (-1 never). */
+void ble_scanner_info(int *state, int *seen_s, uint32_t *scans);
+
 /* Human-readable state for a person: connected, never found, or asleep and
  * last seen N minutes ago. Safe from any task. */
 void ble_scanner_summary(char *out, size_t len);

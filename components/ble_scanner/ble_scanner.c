@@ -964,6 +964,24 @@ void ble_scanner_status(char *out, size_t len)
     }
 }
 
+void ble_scanner_info(int *state, int *seen_s, uint32_t *scans)
+{
+    /* 0 = never found since start, 1 = connected, 2 = asleep or away. */
+    int64_t now = esp_timer_get_time();
+    int64_t last = s_last_linked_us > s_found_us ? s_last_linked_us : s_found_us;
+    if (s_linked) {
+        *state = 1;
+        *seen_s = 0;
+    } else if (last == 0) {
+        *state = 0;
+        *seen_s = -1;
+    } else {
+        *state = 2;
+        *seen_s = (int)((now - last) / 1000000);
+    }
+    *scans = s_scan_count;
+}
+
 void ble_scanner_summary(char *out, size_t len)
 {
     /* The scanner sleeps after about a minute idle and drops the link, so

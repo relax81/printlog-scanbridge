@@ -25,6 +25,11 @@ typedef struct {
     int  buzzer_gpio;
     int  lamp_gpio;      /* plain WiFi lamp LED */
     bool lamp_active_low;
+    bool buzzer_on;          /* false = silent, whatever asks for a beep */
+    int  buzzer_pattern;     /* 0 short, 1 double, 2 triple, 3 falling */
+    int  buzzer_freq;        /* Hz, 200..8000 */
+    int  buzzer_vol;         /* 0 low, 1 medium, 2 loud (PWM duty) */
+    bool buzzer_undelivered; /* also beep when a scan cannot be delivered */
     char ui_pass[65];    /* setup page password; empty = no password */
 } devcfg_t;
 

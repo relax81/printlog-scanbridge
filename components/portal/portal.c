@@ -1,5 +1,6 @@
 #include "portal.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +19,7 @@
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "mbedtls/base64.h"
+#include "netlink.h"
 #include "sdkconfig.h"
 
 static const char *TAG = "scanbridge.portal";
@@ -39,6 +41,39 @@ static httpd_handle_t       s_httpd;
 static volatile bool        s_dns_run;
 static esp_timer_handle_t   s_close_timer;
 static esp_timer_handle_t   s_restart_timer;
+
+/* ------------------------------------------------------------------ */
+/* event log */
+
+#define LOG_N      40
+#define LOG_TEXT   96
+
+typedef struct {
+    int64_t us;
+    uint8_t type;
+    char    text[LOG_TEXT];
+} ev_t;
+
+static ev_t        s_log[LOG_N];
+static uint32_t    s_log_count;     /* total ever written */
+static portMUX_TYPE s_log_mux = portMUX_INITIALIZER_UNLOCKED;
+
+void portal_event(int type, const char *fmt, ...)
+{
+    char buf[LOG_TEXT];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_log_mux);
+    ev_t *e = &s_log[s_log_count % LOG_N];
+    e->us = now;
+    e->type = (uint8_t)type;
+    memcpy(e->text, buf, sizeof(e->text));
+    s_log_count++;
+    portEXIT_CRITICAL(&s_log_mux);
+}
 
 /* ------------------------------------------------------------------ */
 /* captive DNS: every name resolves to us, so a phone's "sign in to this
@@ -249,6 +284,11 @@ static esp_err_t h_get_config(httpd_req_t *req)
     cJSON_AddNumberToObject(o, "lamp", c->lamp_gpio);
     cJSON_AddBoolToObject(o, "lamp_low", c->lamp_active_low);
     cJSON_AddBoolToObject(o, "ui_pass_set", c->ui_pass[0] != 0);
+    cJSON_AddBoolToObject(o, "buzzer_on", c->buzzer_on);
+    cJSON_AddNumberToObject(o, "buzzer_pattern", c->buzzer_pattern);
+    cJSON_AddNumberToObject(o, "buzzer_freq", c->buzzer_freq);
+    cJSON_AddNumberToObject(o, "buzzer_vol", c->buzzer_vol);
+    cJSON_AddBoolToObject(o, "buzzer_undelivered", c->buzzer_undelivered);
     return send_json(req, o);
 }
 
@@ -444,6 +484,11 @@ static esp_err_t h_post_config(httpd_req_t *req)
     take_int(in, "lamp", &c.lamp_gpio);
     take_bool(in, "rgb", &c.led_rgb);
     take_bool(in, "lamp_low", &c.lamp_active_low);
+    take_bool(in, "buzzer_on", &c.buzzer_on);
+    take_int(in, "buzzer_pattern", &c.buzzer_pattern);
+    take_int(in, "buzzer_freq", &c.buzzer_freq);
+    take_int(in, "buzzer_vol", &c.buzzer_vol);
+    take_bool(in, "buzzer_undelivered", &c.buzzer_undelivered);
     take_str(in, "ui_pass", c.ui_pass, sizeof(c.ui_pass));
     {
         bool clear = false;
@@ -467,22 +512,89 @@ static esp_err_t h_post_config(httpd_req_t *req)
     return send_json(req, out);
 }
 
+static const char *ip_text(char *out, size_t len)
+{
+    out[0] = 0;
+    esp_netif_t *n = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_ip_info_t ip;
+    if (n != NULL && esp_netif_get_ip_info(n, &ip) == ESP_OK && ip.ip.addr != 0) {
+        snprintf(out, len, IPSTR, IP2STR(&ip.ip));
+    }
+    return out;
+}
+
 static esp_err_t h_status(httpd_req_t *req)
 {
     if (!allowed(req)) {
         return ESP_OK;
     }
-    char wifi[96] = "", mqtt[96] = "", scanner[160] = "";
+    portal_status_t st = { .scanner_seen_s = -1, .battery_pct = -1 };
     if (s_cb.status) {
-        s_cb.status(wifi, mqtt, scanner, sizeof(scanner));
+        s_cb.status(&st);
     }
     cJSON *o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "wifi", wifi);
-    cJSON_AddStringToObject(o, "mqtt", mqtt);
-    cJSON_AddStringToObject(o, "scanner", scanner);
+    char id[24], ip[20];
+    own_id(id, sizeof(id));
+    cJSON_AddStringToObject(o, "id", id);
+    cJSON_AddStringToObject(o, "chip", CONFIG_IDF_TARGET);
+    cJSON_AddStringToObject(o, "version", esp_app_get_description()->version);
     cJSON_AddNumberToObject(o, "uptime_s", (double)(esp_timer_get_time() / 1000000));
+    cJSON_AddNumberToObject(o, "heap", (double)esp_get_free_heap_size());
     cJSON_AddBoolToObject(o, "hotspot", s_active);
+
+    cJSON *w = cJSON_AddObjectToObject(o, "wifi");
+    wifi_ap_record_t ap;
+    bool up = netlink_is_up() && esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+    cJSON_AddBoolToObject(w, "up", up);
+    cJSON_AddBoolToObject(w, "configured", devcfg()->wifi_ssid[0] != 0);
+    if (up) {
+        cJSON_AddStringToObject(w, "ssid", (const char *)ap.ssid);
+        cJSON_AddNumberToObject(w, "rssi", ap.rssi);
+        cJSON_AddNumberToObject(w, "channel", ap.primary);
+        cJSON_AddStringToObject(w, "ip", ip_text(ip, sizeof(ip)));
+    }
+    uint32_t drops, roams;
+    netlink_counters(&drops, &roams);
+    cJSON_AddNumberToObject(w, "drops", drops);
+    cJSON_AddNumberToObject(w, "roams", roams);
+
+    cJSON *m = cJSON_AddObjectToObject(o, "mqtt");
+    cJSON_AddBoolToObject(m, "configured", devcfg()->mqtt_uri[0] != 0);
+    cJSON_AddBoolToObject(m, "up", st.mqtt_up);
+    cJSON_AddNumberToObject(m, "queued", st.mqtt_queued);
+
+    cJSON *c = cJSON_AddObjectToObject(o, "scanner");
+    cJSON_AddNumberToObject(c, "state", st.scanner_state);
+    cJSON_AddNumberToObject(c, "seen_s", st.scanner_seen_s);
+    cJSON_AddNumberToObject(c, "battery", st.battery_pct);
+    cJSON_AddNumberToObject(c, "scans", st.scans);
     return send_json(req, o);
+}
+
+static esp_err_t h_log(httpd_req_t *req)
+{
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
+    /* Copy out under the lock, build JSON outside it. */
+    static ev_t snap[LOG_N];
+    uint32_t count;
+    portENTER_CRITICAL(&s_log_mux);
+    memcpy(snap, s_log, sizeof(snap));
+    count = s_log_count;
+    portEXIT_CRITICAL(&s_log_mux);
+    int64_t now = esp_timer_get_time();
+    cJSON *arr = cJSON_CreateArray();
+    uint32_t n = count < LOG_N ? count : LOG_N;
+    for (uint32_t i = 0; i < n; i++) {        /* newest first */
+        const ev_t *e = &snap[(count - 1 - i) % LOG_N];
+        cJSON *j = cJSON_CreateObject();
+        cJSON_AddNumberToObject(j, "age_s", (double)((now - e->us) / 1000000));
+        cJSON_AddNumberToObject(j, "type", e->type);
+        cJSON_AddStringToObject(j, "text", e->text);
+        cJSON_AddItemToArray(arr, j);
+    }
+    return send_json(req, arr);
 }
 
 static esp_err_t h_test(httpd_req_t *req)
@@ -496,7 +608,14 @@ static esp_err_t h_test(httpd_req_t *req)
         const cJSON *col = cJSON_GetObjectItemCaseSensitive(in, "color");
         if (cJSON_IsString(w) && strcmp(w->valuestring, "beep") == 0 &&
             s_cb.test_beep) {
-            s_cb.test_beep();
+            int pat = 2, freq = 1000, vol = 2;
+            take_int(in, "pattern", &pat);
+            take_int(in, "freq", &freq);
+            take_int(in, "vol", &vol);
+            if (pat >= 0 && pat <= 3 && freq >= 200 && freq <= 8000 &&
+                vol >= 0 && vol <= 2) {
+                s_cb.test_beep(pat, freq, vol);
+            }
         } else if (cJSON_IsString(w) && strcmp(w->valuestring, "led") == 0 &&
                    cJSON_IsString(col) && s_cb.test_led) {
             const char *n = col->valuestring;
@@ -573,7 +692,7 @@ void portal_init(const portal_callbacks_t *cb)
 
     httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
     hc.stack_size = 6144;
-    hc.max_uri_handlers = 10;
+    hc.max_uri_handlers = 12;
     hc.lru_purge_enable = true;
     if (httpd_start(&s_httpd, &hc) != ESP_OK) {
         ESP_LOGE(TAG, "http server failed to start");
@@ -583,6 +702,7 @@ void portal_init(const portal_callbacks_t *cb)
     register_uri("/", HTTP_GET, h_page);
     register_uri("/api/config", HTTP_GET, h_get_config);
     register_uri("/api/status", HTTP_GET, h_status);
+    register_uri("/api/log", HTTP_GET, h_log);
     register_uri("/api/scan", HTTP_GET, h_scan);
     register_uri("/api/config", HTTP_POST, h_post_config);
     register_uri("/api/test", HTTP_POST, h_test);

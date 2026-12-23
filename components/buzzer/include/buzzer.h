@@ -23,5 +23,14 @@ void buzzer_init(void);
 void buzzer_play(uint16_t freq_hz, uint16_t on_ms, uint16_t off_ms,
                  uint8_t count);
 
+/* The "error" sound: the pattern, pitch and volume chosen on the setup page.
+ * Silent when the buzzer is switched off there. */
+void buzzer_play_error(void);
+
+/* Plays a pattern (0 short, 1 double, 2 triple, 3 falling) with the given
+ * pitch (Hz) and volume (0..2) right now, saved or not, even when switched
+ * off. For the "listen" button. */
+void buzzer_preview(int pattern, int freq, int vol);
+
 /* True if a GPIO was configured and the driver came up. */
 bool buzzer_available(void);

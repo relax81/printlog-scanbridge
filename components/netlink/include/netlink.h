@@ -20,6 +20,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /* Brings up the station and returns immediately. Joining, retrying and roaming
  * all happen on a private task. Safe to call with no SSID configured, in which
@@ -59,3 +60,6 @@ bool netlink_is_up(void);
  *   "wifi=up rssi=-52 ch=11 drops=0"
  * Always writes something, including when WiFi is disabled or still joining. */
 void netlink_status(char *out, size_t len);
+
+/* Lost links and roams since boot. */
+void netlink_counters(uint32_t *drops, uint32_t *roams);

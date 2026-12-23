@@ -23,6 +23,11 @@ void devcfg_defaults(devcfg_t *c)
     c->led_rgb = true;
 #endif
     c->led2_gpio = -1;
+    c->buzzer_on = true;
+    c->buzzer_pattern = 2;
+    c->buzzer_freq = 1000;
+    c->buzzer_vol = 2;
+    c->buzzer_undelivered = true;
     c->buzzer_gpio = CONFIG_SCANBRIDGE_BUZZER_GPIO;
 #if CONFIG_SCANBRIDGE_WIFI_LAMP
     c->lamp_gpio = CONFIG_SCANBRIDGE_WIFI_LAMP_GPIO;
@@ -63,6 +68,7 @@ void devcfg_load(void)
     if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) {
         return;     /* never configured: the defaults stand */
     }
+    int v;
     get_str(h, "ssid", s_cfg.wifi_ssid, sizeof(s_cfg.wifi_ssid));
     get_str(h, "wpass", s_cfg.wifi_pass, sizeof(s_cfg.wifi_pass));
     get_str(h, "uri", s_cfg.mqtt_uri, sizeof(s_cfg.mqtt_uri));
@@ -70,10 +76,14 @@ void devcfg_load(void)
     get_str(h, "mpass", s_cfg.mqtt_pass, sizeof(s_cfg.mqtt_pass));
     get_str(h, "uipass", s_cfg.ui_pass, sizeof(s_cfg.ui_pass));
     get_int(h, "led", &s_cfg.led_gpio);
+    get_int(h, "bpat", &s_cfg.buzzer_pattern);
+    get_int(h, "bfreq", &s_cfg.buzzer_freq);
+    get_int(h, "bvol", &s_cfg.buzzer_vol);
+    v = s_cfg.buzzer_on; get_int(h, "bon", &v); s_cfg.buzzer_on = v != 0;
+    v = s_cfg.buzzer_undelivered; get_int(h, "bund", &v); s_cfg.buzzer_undelivered = v != 0;
     get_int(h, "led2", &s_cfg.led2_gpio);
     get_int(h, "buzzer", &s_cfg.buzzer_gpio);
     get_int(h, "lamp", &s_cfg.lamp_gpio);
-    int v;
     v = s_cfg.led_rgb;        get_int(h, "rgb", &v);  s_cfg.led_rgb = v != 0;
     v = s_cfg.lamp_active_low; get_int(h, "lamplow", &v); s_cfg.lamp_active_low = v != 0;
     nvs_close(h);
@@ -107,6 +117,10 @@ bool devcfg_save(const devcfg_t *c)
             }
         }
     }
+    if (c->buzzer_pattern < 0 || c->buzzer_pattern > 3 || c->buzzer_vol < 0 ||
+        c->buzzer_vol > 2 || c->buzzer_freq < 200 || c->buzzer_freq > 8000) {
+        return false;
+    }
     if (strlen(c->mqtt_uri) > 0 && strstr(c->mqtt_uri, "://") == NULL) {
         return false;
     }
@@ -123,6 +137,11 @@ bool devcfg_save(const devcfg_t *c)
         nvs_set_str(h, "mpass", c->mqtt_pass) == ESP_OK &&
         nvs_set_str(h, "uipass", c->ui_pass) == ESP_OK &&
         nvs_set_i32(h, "led", c->led_gpio) == ESP_OK &&
+        nvs_set_i32(h, "bpat", c->buzzer_pattern) == ESP_OK &&
+        nvs_set_i32(h, "bfreq", c->buzzer_freq) == ESP_OK &&
+        nvs_set_i32(h, "bvol", c->buzzer_vol) == ESP_OK &&
+        nvs_set_i32(h, "bon", c->buzzer_on) == ESP_OK &&
+        nvs_set_i32(h, "bund", c->buzzer_undelivered) == ESP_OK &&
         nvs_set_i32(h, "led2", c->led2_gpio) == ESP_OK &&
         nvs_set_i32(h, "buzzer", c->buzzer_gpio) == ESP_OK &&
         nvs_set_i32(h, "lamp", c->lamp_gpio) == ESP_OK &&
