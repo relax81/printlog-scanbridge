@@ -1,6 +1,8 @@
 # Serial notes
 
-Flashing the XIAO ESP32-C5 over its USB-Serial/JTAG port, and the S3 bench board's native USB habits.
+Flashing the XIAO ESP32-C5 over its USB-Serial/JTAG port, and the S3's native USB habits.
+
+The main board of this project is the ESP32-S3-DevKitC-1 (N16R8). Use its lower **COM** port: it is served by a USB-serial chip, so none of the C5 trouble below applies to it, and `idf.py flash` or the web flasher work. The C5 notes remain for anyone using that board.
 
 ## Flashing the C5, and why the console goes quiet
 

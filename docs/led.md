@@ -1,13 +1,14 @@
 # Status LEDs
 
-What the WS2812 and the board's own LED say, and why the vocabulary is split between the firmware and the backend.
+What the status WS2812 (and an optional plain WiFi lamp) say, and why the vocabulary is split between the firmware and the backend.
 
 ## Status LED
 
-A single WS2812, pin and colour order set by `idf.py menuconfig` -> *Status
-LED*. On the production XIAO ESP32-C5 it is external, defaulting to GPIO10
-(the **D10** pad) in the ordinary **GRB** order. The S3 bench devkit had one
-onboard on GPIO48, and was the oddity: it wanted **RGB**.
+A single WS2812, pin and colour order set on the setup page (defaults from
+`idf.py menuconfig` -> *Status LED*). On our ESP32-S3-DevKitC-1 it is the
+onboard pixel on GPIO48 (GPIO38 on some revisions), **GRB**; the solder bridge
+marked RGB must be closed. On the XIAO ESP32-C5, which has none, it is an
+external pixel, defaulting to GPIO10 (the **D10** pad).
 
 **What the firmware decides**: link state, and the immediate cue that a scan
 went out. None of it waits on the network:

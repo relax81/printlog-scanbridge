@@ -58,12 +58,31 @@ work the same way.
 
 ## Hardware
 
-Target is a **XIAO ESP32-C5**. Phases 1-2 were developed on an ESP32-S3 bench
-board and the BLE central code carried over unchanged; the differences that did
-matter were all board-level, not chip-level, and are noted where they bite.
+Our board is the **ESP32-S3-DevKitC-1 (ESP32-S3-WROOM-1 N16R8)**: 16 MB flash,
+8 MB PSRAM and two USB-C ports. Boards from other makers with the same name and
+module are the same thing, and any ESP32-S3 board works if you set its pins on
+the setup page.
 
-The XIAO has no addressable LED of its own, so the status pixel is an external
-WS2812 wired to the **D10** pad; see [Status LED](#status-led).
+| Part | Pin | Notes |
+|---|---|---|
+| Status LED | GPIO48 | The onboard WS2812, colour order GRB. On our board the solder bridge marked **RGB** next to it is closed and the LED works on GPIO48; if yours stays dark, close that bridge. Some boards (DevKitC-1 v1.1) use GPIO38 instead; the page has 48 and 38 buttons. |
+| Buzzer | GPIO4 | Passive piezo through an NPN transistor (for example BC337) with a base resistor of about 1.2 kOhm and a diode across the buzzer; optional. |
+| Setup button | GPIO0 (BOOT) | Hold 3 s: open the setup hotspot. Hold 10 s: clear the page password. |
+| USB, lower port (**COM**) | | Power, flashing and the serial log. The one to use in a closed case. |
+| USB, upper port (**USB**) | | The chip's native USB; only needed if the COM port is not usable. |
+| Battery measurement | none | Off on this board: GPIO26 is a flash line on the S3, never use it. |
+
+Power the board from a plain USB charger or a PC port rather than a hub: a hub
+can brown the board out in a reboot loop (we saw exactly that on a hub; on a plain supply it ran fine). These are only defaults; the setup
+page stores the real pins on the device (see
+[Web flasher and setup page](#web-flasher-and-setup-page)).
+
+**Alternative, not tested on our device:** the project began on a
+**XIAO ESP32-C5** (single core, 8 MB flash, 5 GHz WiFi) and the C5 build is
+still produced. It has no addressable LED, so the status pixel is an external
+WS2812 on the **D10** pad, and its USB-Serial/JTAG port needs the workflow in
+[docs/serial.md](docs/serial.md). The measurements in
+[docs/measurements.md](docs/measurements.md) were taken on that board.
 
 **Also works with the NETUM C750**, which is a different OEM family entirely --
 a Feasycom FSC-BT825 module with its own command set -- selected as a profile
@@ -97,10 +116,12 @@ anything else.**
 idf.py build
 ```
 
-`idf.py flash` cannot be used on the C5: its USB-Serial/JTAG port drops back
-into download mode or wedges the console on the resets it issues. Flash once
-with `esptool` and a hand reset, as in [docs/serial.md](docs/serial.md); after
-that, [updates go over the air](#updates).
+On the ESP32-S3 `idf.py flash` works over the COM port. On the XIAO C5 it cannot
+be used: its USB-Serial/JTAG port drops back into download mode or wedges the
+console on the resets it issues. Flash that board once with `esptool` and a
+hand reset, as in [docs/serial.md](docs/serial.md). After the first flash,
+[updates go over the air](#updates), or use the
+[web flasher](#web-flasher-and-setup-page) again, which keeps your settings.
 
 ## Usage
 
@@ -120,8 +141,11 @@ Four barcodes, plain ASCII in Code 128, so they can be rendered on screen:
 
 ### Status LED
 
-A WS2812 on D10 says whether the device can answer a scan; the board's own LED
-says whether WiFi is up.
+One WS2812 says whether the device can answer a scan: on the S3 board that is the
+onboard LED (GPIO48), on the XIAO C5 an external pixel on D10. On a board that
+also has a plain lamp wired to the WiFi-lamp pin, that lamp shows whether WiFi
+is up (table below). The LED mode and brightness are set on the setup page;
+by default it stays dark until something happens.
 
 | Colour | Meaning |
 |---|---|
@@ -131,7 +155,7 @@ says whether WiFi is up.
 | amber flash | scan held, no link, **no answer coming** |
 | red flash | scan lost: rescan it |
 
-| Onboard LED | Meaning |
+| WiFi lamp (plain LED, optional) | Meaning |
 |---|---|
 | off | firmware not running |
 | slow blink | WiFi down: joining, retrying, or no SSID configured |
