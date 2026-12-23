@@ -28,7 +28,7 @@ work the same way.
 <img alt="Settings tab" src="docs/images/settings-light.png" width="32%">
 </p>
 
-*The page the bridge serves on your network (example data).* The Scanner codes tab shows setting barcodes to scan from the screen.
+*The page the bridge serves on your network (example data).* The Codes tab lists the scanner's setting barcodes as tiles; a tap shows one code large, on its own.
 
 ## What you get
 
@@ -191,7 +191,7 @@ changes from other web pages are refused (JSON only, same origin).
 
 The page speaks English and German. It follows the browser language until you
 press the DE | EN button (the choice is remembered in the browser). The
-"Scanner codes" tab shows the NETUM C750 setting barcodes (Bluetooth, BLE, clear
+"Codes" tab shows the NETUM C750 setting barcodes (Bluetooth, BLE, clear
 pairings, keyboard layout, beep, trigger, sleep) to scan straight from the
 screen, with a short "back to the bridge" sequence on top. Factory reset sits
 in a collapsed section. The barcodes (Code 128) are drawn in the browser, so
