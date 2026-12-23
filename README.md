@@ -24,8 +24,8 @@ work the same way.
 </p>
 
 <p>
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/scanner-codes-dark.png"><img alt="Scanner codes tab" src="docs/images/scanner-codes-light.png" width="32%"></picture>
-<img alt="Settings tab" src="docs/images/settings-light.png" width="32%">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/scanner-codes-dark.png"><img alt="Codes tab" src="docs/images/scanner-codes-light.png" width="49%"></picture>
+<img alt="Settings tab on a phone" src="docs/images/settings-light.png" width="28%">
 </p>
 
 *The page the bridge serves on your network (example data).* The Codes tab lists the scanner's setting barcodes as tiles; a tap shows one code large, on its own.
