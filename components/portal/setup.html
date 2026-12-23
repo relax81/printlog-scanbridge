@@ -33,10 +33,12 @@ button.okf{background:var(--ok)!important;color:#fff!important;border-color:var(
 #nets{margin-top:.5rem}#nets button{display:block;width:100%;text-align:left;margin:.25rem 0;background:var(--card);color:var(--fg);border:1px solid var(--line);padding:.6rem}#nets small{float:right;color:var(--mut)}
 #msg{margin:0 0 .8rem;padding:.6rem;border-radius:8px;display:none;position:sticky;top:.4rem;z-index:5;box-shadow:0 2px 8px #0003;background:var(--card);border:1px solid var(--line)}
 #msg.info,#msg.ok,#msg.err{display:block}#msg.ok{border-color:var(--ok)}#msg.err{border-color:var(--bad)}
-.hide{display:none}small{color:var(--mut)}.ck{display:flex;gap:.5rem;align-items:center;color:var(--fg)}.ck input{width:auto}
+.hide{display:none}header{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem}#lang{margin:0;padding:.3rem .7rem;background:var(--card);color:var(--fg);border:1px solid var(--line);font-size:.85rem}
+.bc{background:#fff;border:1px solid var(--line);border-radius:8px;margin:.6rem 0 .2rem;padding:.4rem}.bc svg{display:block;width:100%;max-width:30rem;height:auto;margin:0 auto}
+.code{font-family:ui-monospace,monospace;font-weight:600}.cc{margin:0 0 1rem}.cc h4{margin:0;font-size:.95rem}details.card{margin:.8rem 0}details summary{cursor:pointer;font-weight:600}.steps{padding-left:1.2rem}.steps li{margin:.3rem 0}small{color:var(--mut)}.ck{display:flex;gap:.5rem;align-items:center;color:var(--fg)}.ck input{width:auto}
 </style></head><body>
-<header><h1>scanbridge</h1><small id="info"></small></header>
-<nav><button id="t-ov" class="on" data-i="Overview" onclick="tab('ov')"></button><button id="t-lg" data-i="Log" onclick="tab('lg')"></button><button id="t-se" data-i="Settings" onclick="tab('se')"></button></nav>
+<header><div><h1>scanbridge</h1><small id="info"></small></div><button id="lang" type="button" onclick="setLang(L=='de'?'en':'de')" aria-label="Language">DE | EN</button></header>
+<nav><button id="t-ov" class="on" data-i="Overview" onclick="tab('ov')"></button><button id="t-lg" data-i="Log" onclick="tab('lg')"></button><button id="t-co" data-i="Scanner codes" onclick="tab('co')"></button><button id="t-se" data-i="Settings" onclick="tab('se')"></button></nav>
 <main>
 <div id="msg"></div>
 
@@ -65,6 +67,11 @@ button.okf{background:var(--ok)!important;color:#fff!important;border-color:var(
 
 <section id="p-lg" class="hide"><div class="card"><ul class="log" id="log"></ul><div class="mut" id="logempty" data-i="Nothing yet. Scans and connection changes show up here."></div></div>
  <p class="mut" data-i="Only the last 40 events are kept, in memory, and they are gone after a restart."></p></section>
+
+<section id="p-co" class="hide">
+<p class="mut" data-i="Scan these with the C750 straight from the screen. Hold the scanner steady and scan one code at a time. Keep the screen brightness up."></p>
+<div id="codes"></div>
+</section>
 
 <section id="p-se" class="hide">
 <h2>WiFi</h2>
@@ -117,12 +124,70 @@ const D={de:{
 'connected':'verbunden','asleep or away':'schläft oder ist weg','never found':'noch nicht gefunden','last seen':'zuletzt gesehen','ago':'her','battery':'Akku','Pull the trigger to wake it.':'Abzug ziehen, um ihn zu wecken.','Wake it with the trigger, check it is in Bluetooth (BLE) mode and not paired to a phone.':'Mit dem Abzug wecken, prüfen ob er im Bluetooth-(BLE-)Modus ist und nicht mit einem Handy gekoppelt.',
 'not connected':'nicht verbunden','No WiFi set up':'Kein WLAN eingerichtet','Excellent':'Sehr gut','Good':'Gut','Fair':'Mittel','Weak':'Schwach','signal':'Signal','connected to the broker':'mit dem Broker verbunden','not set up':'nicht eingerichtet','scans waiting':'Scans warten','none waiting':'nichts wartet','no connection to the broker':'keine Verbindung zum Broker',
 'open':'offen','closed':'zu','now':'jetzt','s':'s','min':'Min.','h':'Std.','(one is saved)':'(eins ist gespeichert)','(set)':'(gesetzt)','(none)':'(keins)','leave empty to keep':'leer lassen = behalten','Working...':'Läuft...','OK':'OK','Failed':'Fehlgeschlagen',
-'Saved. The bridge restarts now - reconnect your phone to your normal WiFi.':'Gespeichert. Die Bridge startet neu - verbinde dein Handy wieder mit deinem normalen WLAN.','Not saved: ':'Nicht gespeichert: ','Scanning... the page may stall for a moment.':'Suche läuft... die Seite kann kurz stocken.','networks found - tap one.':'Netzwerke gefunden - eins antippen.','Scan did not finish, try again.':'Suche nicht fertig, nochmal versuchen.','Forget WiFi, MQTT and pin settings?':'WLAN, MQTT und Pins vergessen?','Settings erased. The bridge restarts and opens its setup WiFi again.':'Einstellungen gelöscht. Die Bridge startet neu und öffnet ihr Einrichtungs-WLAN wieder.','Test failed':'Test fehlgeschlagen'}};
-const L=(navigator.language||'en').slice(0,2)=='de'?'de':'en';
+'Saved. The bridge restarts now - reconnect your phone to your normal WiFi.':'Gespeichert. Die Bridge startet neu - verbinde dein Handy wieder mit deinem normalen WLAN.','Not saved: ':'Nicht gespeichert: ','Scanning... the page may stall for a moment.':'Suche läuft... die Seite kann kurz stocken.','networks found - tap one.':'Netzwerke gefunden - eins antippen.','Scan did not finish, try again.':'Suche nicht fertig, nochmal versuchen.','Forget WiFi, MQTT and pin settings?':'WLAN, MQTT und Pins vergessen?','Settings erased. The bridge restarts and opens its setup WiFi again.':'Einstellungen gelöscht. Die Bridge startet neu und öffnet ihr Einrichtungs-WLAN wieder.','Test failed':'Test fehlgeschlagen','Scanner codes':'Scanner-Codes','Scan these with the C750 straight from the screen. Hold the scanner steady and scan one code at a time. Keep the screen brightness up.':'Diese Codes mit dem C750 direkt vom Bildschirm scannen. Scanner ruhig halten und immer nur einen Code scannen. Bildschirmhelligkeit hoch stellen.'}};
+let L;try{L=localStorage.getItem('sb_lang');}catch(e){}
+if(L!='de'&&L!='en')L=(navigator.language||'en').slice(0,2)=='de'?'de':'en';
 const tr=k=>(L=='de'&&D.de[k])||k;
-document.documentElement.lang=L;
-document.querySelectorAll('[data-i]').forEach(e=>e.textContent=tr(e.dataset.i));
-document.querySelectorAll('[data-ph]').forEach(e=>e.placeholder=tr(e.dataset.ph));
+function applyLang(){
+ document.documentElement.lang=L;
+ document.querySelectorAll('[data-i]').forEach(e=>e.textContent=tr(e.dataset.i));
+ document.querySelectorAll('[data-ph]').forEach(e=>e.placeholder=tr(e.dataset.ph));
+ $('lang').textContent=L=='de'?'DE | en':'de | EN';
+ buildCodes();
+}
+function setLang(l){L=l;try{localStorage.setItem('sb_lang',l);}catch(e){}applyLang();if($('p-ov')&&cur!='se'&&cur!='co')poll();else if(cur=='se')load();}
+// Code 128 (set B) as SVG, drawn in the browser so the ESP only stores text
+const C128='212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112'.split(' ');
+function bc128(txt){
+ const v=[104];let sum=104;
+ for(let i=0;i<txt.length;i++){const c=txt.charCodeAt(i)-32;v.push(c);sum+=c*(i+1);}
+ v.push(sum%103);v.push(106);
+ let x=10,r='';
+ v.forEach(c=>{const w=C128[c];for(let i=0;i<w.length;i++){const n=+w[i];if(i%2==0)r+='<rect x="'+x+'" y="0" width="'+n+'" height="80"/>';x+=n;}});
+ return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+(x+10)+' 80" preserveAspectRatio="none" shape-rendering="crispEdges" role="img" aria-label="'+txt.replace(/&/g,'&amp;').replace(/"/g,'&quot;')+'"><rect width="100%" height="100%" fill="#fff"/><g fill="#000">'+r+'</g></svg>';
+}
+// groups of [code, English title, English note]; names of codes stay as in the manual
+const CG=[
+['Connection',[
+ ['%#IFSNO$1','2.4 GHz radio (USB dongle on a PC)','Factory default. Plug the dongle in afterwards.'],
+ ['%#IFSNO$4','Bluetooth','Switches the interface to Bluetooth, for this bridge or a phone.'],
+ ['AT+MODE=3','Bluetooth type: BLE','Needed for this bridge. Scan Bluetooth first.'],
+ ['AT+MODE=2','Bluetooth type: normal (HID)','Acts like a Bluetooth keyboard (phone, tablet).']]],
+['Keyboard layout',[
+ ['$LAN#GE','German','Only matters for the dongle and HID, not for this bridge.'],
+ ['$LAN#EN','US English (default)','Factory setting.']]],
+['Beep volume',[
+ ['$BUZZ#1','Loud (default)',''],['$BUZZ#3','Quiet',''],['$BUZZ#0','Mute','']]],
+['Trigger',[
+ ['2050200','Trigger (default)','Scans only while you pull the trigger.'],
+ ['2050209','Automatic (Auto Sense)','Scans by itself as soon as a code is in view.']]],
+['Power',[
+ ['$RF#ST00','Sleep off','Never falls asleep (uses more battery).'],
+ ['$RF#ST02','Sleep after 1 minute (default)','Falls asleep after 1 minute of rest.']]]];
+const CD={'Connection':'Verbindung','Keyboard layout':'Tastaturbelegung','Beep volume':'Lautstärke des Pieptons','Trigger':'Auslösung','Power':'Energie',
+'2.4 GHz radio (USB dongle on a PC)':'2,4-GHz-Funk (USB-Dongle am PC)','Factory default. Plug the dongle in afterwards.':'Standard ab Werk. Danach Dongle einstecken.','Bluetooth':'Bluetooth','Switches the interface to Bluetooth, for this bridge or a phone.':'Schnittstelle Bluetooth, für die Bridge oder ein Handy.','Bluetooth type: BLE':'Bluetooth-Art: BLE','Needed for this bridge. Scan Bluetooth first.':'Für die Bridge nötig. Erst „Bluetooth“ scannen.','Bluetooth type: normal (HID)':'Bluetooth-Art: normal (HID)','Acts like a Bluetooth keyboard (phone, tablet).':'Wie eine Bluetooth-Tastatur (Handy, Tablet).',
+'German':'Deutsch','Only matters for the dongle and HID, not for this bridge.':'Nur für Dongle und HID wichtig, nicht für die Bridge.','US English (default)':'US-Englisch (Standard)','Factory setting.':'Werkseinstellung.',
+'Loud (default)':'Laut (Standard)','Quiet':'Leise','Mute':'Stumm','Trigger (default)':'Abzug (Standard)','Scans only while you pull the trigger.':'Scannt nur, wenn man den Abzug drückt.','Automatic (Auto Sense)':'Automatisch (Auto Sense)','Scans by itself as soon as a code is in view.':'Scannt selbst, sobald ein Code im Bild ist.',
+'Sleep off':'Schlafmodus aus','Never falls asleep (uses more battery).':'Schläft nie ein (mehr Akkuverbrauch).','Sleep after 1 minute (default)':'Schlafmodus: 1 Minute (Standard)','Falls asleep after 1 minute of rest.':'Schläft nach 1 Minute Ruhe ein.'};
+const tc=k=>(L=='de'&&CD[k])||k;
+function ccard(c,t,n){return '<div class="cc"><h4>'+tc(t)+'</h4><div class="bc">'+bc128(c)+'</div><div class="code">'+c.replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</div>'+(n?'<div class="mut">'+tc(n)+'</div>':'')+'</div>';}
+function buildCodes(){
+ const o=L=='de'?{
+  back:'Zurück auf die Bridge',steps:['Am Handy: die Kopplung des Scanners entfernen („Vergessen“).','Diesen Code scannen, er löscht die gespeicherten Kopplungen:','Diesen Code scannen, er schaltet auf BLE:','Abzug ziehen. Die Bridge findet den Scanner nach einigen Sekunden von selbst.'],
+  hint:'War der Scanner auf 2,4 GHz? Dann zuerst „Bluetooth“ (%#IFSNO$4) aus „Verbindung“ scannen.',
+  clr:'Kopplungen löschen',clrn:'Vergisst alle bisherigen Geräte.',
+  rst:'Werksreset',rstw:'Nicht aus Versehen scannen! Löscht ALLE Einstellungen. Danach muss alles neu eingestellt werden, sonst arbeitet der Scanner mit Werkswerten (2,4-GHz-Funk, US-Tastatur). Für die Bridge danach: „Bluetooth“ und „BLE“ scannen.',rstn:'Werksreset',
+  src:'Quelle: Quick Start Guide des NETUM C750 (Karte V212.22.4).'}:{
+  back:'Back to the bridge',steps:['On the phone: remove (“forget”) the scanner from its Bluetooth list.','Scan this code, it clears the stored pairings:','Scan this code, it switches to BLE:','Pull the trigger. The bridge finds the scanner by itself after a few seconds.'],
+  hint:'Was the scanner on 2.4 GHz? Then scan “Bluetooth” (%#IFSNO$4) from “Connection” first.',
+  clr:'Clear pairings',clrn:'Forgets all earlier devices.',
+  rst:'Factory reset',rstw:'Do not scan by accident! This erases ALL settings. Afterwards everything must be set again, or the scanner runs with factory values (2.4 GHz radio, US keyboard). For the bridge, then scan “Bluetooth” and “BLE”.',rstn:'Factory reset',
+  src:'Source: NETUM C750 Quick Start Guide (card V212.22.4).'};
+ let h='<div class="card"><h3>'+o.back+'</h3><ol class="steps"><li>'+o.steps[0]+'</li><li>'+o.steps[1]+'<div class="bc">'+bc128('%%ALL-CH')+'</div><div class="code">%%ALL-CH</div></li><li>'+o.steps[2]+'<div class="bc">'+bc128('AT+MODE=3')+'</div><div class="code">AT+MODE=3</div></li><li>'+o.steps[3]+'</li></ol><div class="mut">'+o.hint+'</div></div>';
+ CG.forEach(g=>{h+='<h2>'+tc(g[0])+'</h2>';g[1].forEach(c=>{h+=ccard(c[0],c[1],c[2]);});});
+ h+='<details class="card"><summary>'+o.clr+' / '+o.rst+'</summary>'+ccard('%%ALL-CH',o.clr,o.clrn)+'<div class="cc"><h4>'+o.rst+'</h4><div class="mut">'+o.rstw+'</div><div class="bc">'+bc128('%#IFSNO$B')+'</div><div class="code">%#IFSNO$B</div></div></details><p class="mut">'+o.src+'</p>';
+ $('codes').innerHTML=h;
+}
 function msg(t,c){const m=$('msg');m.textContent=t;m.className=c||'';}
 async function j(u,o){const r=await fetch(u,o);return r.json();}
 async function post(u,b){return j(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});}
@@ -133,7 +198,7 @@ async function fb(btn,fn){
  setTimeout(()=>{btn.textContent=old;btn.classList.remove('okf','errf');},1500);
 }
 let cur='ov',timer=null;
-function tab(n){cur=n;for(const k of['ov','lg','se']){$('p-'+k).classList.toggle('hide',k!=n);$('t-'+k).classList.toggle('on',k==n);}poll();}
+function tab(n){cur=n;for(const k of['ov','lg','co','se']){$('p-'+k).classList.toggle('hide',k!=n);$('t-'+k).classList.toggle('on',k==n);}poll();}
 function dur(s){if(s<60)return s+' '+tr('s');if(s<3600)return Math.floor(s/60)+' '+tr('min');return Math.floor(s/3600)+' '+tr('h')+' '+Math.floor(s%3600/60)+' '+tr('min');}
 function ago(s){return s<5?tr('now'):dur(s)+' '+tr('ago');}
 function setdot(id,c){$(id).className='dot '+c;}
@@ -169,7 +234,7 @@ function renderLog(l){
 async function poll(){
  clearTimeout(timer);
  try{if(cur=='ov')render(await j('/api/status'));else if(cur=='lg')renderLog(await j('/api/log'));}catch(e){}
- if(cur!='se')timer=setTimeout(poll,cur=='lg'?2500:3000);
+ if(cur=='ov'||cur=='lg')timer=setTimeout(poll,cur=='lg'?2500:3000);
 }
 async function t(what,color){try{const r=await post('/api/test',{what,color,pattern:+$('bpat').value,freq:+$('bfreq').value,vol:+$('bvol').value});return r.ok!==false;}catch(e){msg(tr('Test failed'),'err');return false;}}
 async function load(){
@@ -210,5 +275,5 @@ async function reset(){
  try{await post('/api/reset',{});}catch(e){}
  msg(tr('Settings erased. The bridge restarts and opens its setup WiFi again.'),'ok');return true;
 }
-load();scan(false);poll();
+applyLang();load();scan(false);poll();
 </script></body></html>

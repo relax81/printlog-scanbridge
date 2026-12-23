@@ -124,6 +124,14 @@ web pages, not an attacker on your network). Forgot it? Hold BOOT for 10
 seconds: the password is cleared and the board restarts. Without a password,
 changes from other web pages are refused (JSON only, same origin).
 
+The page speaks English and German. It follows the browser language until you
+press the DE | EN button (the choice is remembered in the browser). The
+"Scanner codes" tab shows the NETUM C750 setting barcodes (Bluetooth, BLE, clear
+pairings, keyboard layout, beep, trigger, sleep) to scan straight from the
+screen, with a short "back to the bridge" sequence on top. Factory reset sits
+in a collapsed section. The barcodes (Code 128) are drawn in the browser, so
+the firmware stores only the text.
+
 Only the hotspot is temporary: it opens when no WiFi is configured, when BOOT
 is held for three seconds, or when the saved WiFi cannot be reached for two
 minutes, and closes itself after fifteen minutes when WiFi is set. It is open
