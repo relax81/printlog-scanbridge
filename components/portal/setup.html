@@ -16,6 +16,7 @@ button.s{background:#fff;color:#2563eb;border:2px solid #2563eb;padding:.5rem .9
 </style></head><body>
 <h1>scanbridge setup</h1>
 <small id="info"></small>
+<div id="st" style="background:#fff;border:1px solid #ddd;border-radius:6px;padding:.5rem;margin:.6rem 0;font-size:.85rem;font-family:monospace;word-break:break-all"></div>
 <div id="msg"></div>
 
 <h2>WiFi</h2>
@@ -48,6 +49,13 @@ Piezo: GPIO 4 through a transistor. Pins take effect after saving.</small>
 <button class="s" type="button" onclick="t('led','green')">LED green</button>
 <button class="s" type="button" onclick="t('led','blue')">LED blue</button>
 
+<h2>Setup page password <small id="upw"></small></h2>
+<label>Password for this page (empty = none)</label>
+<input id="uipass" type="password" autocomplete="new-password" placeholder="leave empty to keep">
+<label style="display:flex;gap:.5rem;align-items:center"><input id="uiclr" type="checkbox" style="width:auto"> Remove the password</label>
+<small>The page is always reachable on your home network at this device's address. With a password, your browser asks for it (any user name).
+Forgotten? Hold BOOT for 10 seconds: the password is cleared and the board restarts.</small>
+
 <p><button type="button" onclick="save()">Save and restart</button>
 <button class="r" type="button" onclick="reset()">Forget all settings</button></p>
 
@@ -62,6 +70,7 @@ async function load(){
  $('rgb').value=c.rgb?1:0;$('low').value=c.lamp_low?1:0;
  $('wp').textContent=c.wifi_pass_set?'(one is saved)':'';
  $('mp').textContent=c.mqtt_pass_set?'(one is saved)':'';
+ $('upw').textContent=c.ui_pass_set?'(set)':'(none)';
 }
 function render(l){
  const box=$('nets');box.textContent='';
@@ -90,6 +99,8 @@ async function save(){
   rgb:$('rgb').value==='1',lamp_low:$('low').value==='1'};
  if($('wpass').value)b.wifi_pass=$('wpass').value;
  if($('mpass').value)b.mqtt_pass=$('mpass').value;
+ if($('uipass').value)b.ui_pass=$('uipass').value;
+ if($('uiclr').checked)b.ui_pass_clear=true;
  try{const r=await post('/api/config',b);
   if(r.ok)msg('Saved. The bridge restarts now - reconnect your phone to your normal WiFi.','ok');
   else msg('Not saved: '+(r.error||'invalid values'),'err');
@@ -100,5 +111,12 @@ async function reset(){
  try{await post('/api/reset',{});}catch(e){}
  msg('Settings erased. The bridge restarts and opens this setup page again.','ok');
 }
-load();scan(false);
+async function status(){
+ try{const r=await j('/api/status');
+  $('st').textContent='WiFi: '+r.wifi+'\nMQTT: '+r.mqtt+'\nScanner: '+r.scanner+'\nUp '+Math.round(r.uptime_s/60)+' min';
+  $('st').style.whiteSpace='pre-wrap';
+ }catch(e){}
+ setTimeout(status,5000);
+}
+load();scan(false);status();
 </script></body></html>

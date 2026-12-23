@@ -114,11 +114,21 @@ No toolchain needed for the common case.
    WiFi lamp. *Save and restart.*
 
 Everything is stored in NVS on the device, so the same image works at every
-site. Hold the BOOT button for three seconds to open the page again; it also
-opens by itself when no WiFi is configured or the saved one cannot be reached
-for two minutes, and closes itself after fifteen minutes when WiFi is set.
-The hotspot is open (the WiFi password is typed there), so it is not left
-running on a working device.
+site.
+
+The setup page is also served on the home network, always, at the device's
+address (the router lists it as `scanbridge-xxxxxx`), and shows the live state
+of WiFi, MQTT and scanner. Set a password on the page itself if you want one
+(HTTP Basic, any user name; plain HTTP, so it keeps out casual users and other
+web pages, not an attacker on your network). Forgot it? Hold BOOT for 10
+seconds: the password is cleared and the board restarts. Without a password,
+changes from other web pages are refused (JSON only, same origin).
+
+Only the hotspot is temporary: it opens when no WiFi is configured, when BOOT
+is held for three seconds, or when the saved WiFi cannot be reached for two
+minutes, and closes itself after fifteen minutes when WiFi is set. It is open
+(the WiFi password is typed there), so it is not left running on a working
+device.
 
 The page is built by the `build` workflow and published with GitHub Pages;
 enable it once under *Settings -> Pages -> Source: GitHub Actions*. Builds from

@@ -25,6 +25,7 @@ typedef struct {
     int  buzzer_gpio;
     int  lamp_gpio;      /* plain WiFi lamp LED */
     bool lamp_active_low;
+    char ui_pass[65];    /* setup page password; empty = no password */
 } devcfg_t;
 
 /* Reads NVS over the compiled-in defaults. Call once, after nvs_flash_init(). */

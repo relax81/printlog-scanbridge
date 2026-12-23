@@ -17,6 +17,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
+#include "mbedtls/base64.h"
 #include "sdkconfig.h"
 
 static const char *TAG = "scanbridge.portal";
@@ -105,6 +106,78 @@ static void dns_task(void *arg)
 }
 
 /* ------------------------------------------------------------------ */
+/* access control */
+
+static bool ct_equal(const char *a, const char *b)
+{
+    size_t la = strlen(a), lb = strlen(b);
+    unsigned char d = (unsigned char)(la ^ lb);
+    for (size_t i = 0; i < la && i < lb; i++) {
+        d |= (unsigned char)(a[i] ^ b[i]);
+    }
+    return d == 0;
+}
+
+static bool hdr_is(httpd_req_t *req, const char *name, char *out, size_t len)
+{
+    return httpd_req_get_hdr_value_str(req, name, out, len) == ESP_OK;
+}
+
+/*
+ * Every handler starts here. Replies on its own when the request is refused.
+ *
+ *  - With a password set: HTTP Basic, any user name, that password.
+ *  - POSTs must be JSON and, when the browser says where they came from, come
+ *    from this very address. That is what stops another web page from
+ *    changing the settings of a device that has no password: a cross-site
+ *    form cannot send JSON, and a cross-site fetch() carries a foreign
+ *    Origin.
+ */
+static bool allowed(httpd_req_t *req)
+{
+    const char *pw = devcfg()->ui_pass;
+    if (pw[0] != 0) {
+        char auth[160], dec[120];
+        bool ok = false;
+        if (hdr_is(req, "Authorization", auth, sizeof(auth)) &&
+            strncmp(auth, "Basic ", 6) == 0) {
+            size_t n = 0;
+            if (mbedtls_base64_decode((unsigned char *)dec, sizeof(dec) - 1, &n,
+                                      (const unsigned char *)auth + 6,
+                                      strlen(auth + 6)) == 0) {
+                dec[n] = 0;
+                const char *colon = strchr(dec, ':');
+                ok = colon != NULL && ct_equal(colon + 1, pw);
+            }
+        }
+        if (!ok) {
+            httpd_resp_set_status(req, "401 Unauthorized");
+            httpd_resp_set_hdr(req, "WWW-Authenticate",
+                               "Basic realm=\"scanbridge setup\"");
+            httpd_resp_send(req, "Password required", HTTPD_RESP_USE_STRLEN);
+            return false;
+        }
+    }
+    if (req->method == HTTP_POST) {
+        char v[96], host[64];
+        bool json = hdr_is(req, "Content-Type", v, sizeof(v)) &&
+                    strncmp(v, "application/json", 16) == 0;
+        bool same = true;
+        if (hdr_is(req, "Origin", v, sizeof(v))) {
+            const char *h = strstr(v, "://");
+            same = h != NULL && hdr_is(req, "Host", host, sizeof(host)) &&
+                   strcmp(h + 3, host) == 0;
+        }
+        if (!json || !same) {
+            httpd_resp_set_status(req, "403 Forbidden");
+            httpd_resp_send(req, "Refused", HTTPD_RESP_USE_STRLEN);
+            return false;
+        }
+    }
+    return true;
+}
+
+/* ------------------------------------------------------------------ */
 /* HTTP */
 
 static esp_err_t send_json(httpd_req_t *req, cJSON *o)
@@ -123,6 +196,9 @@ static esp_err_t send_json(httpd_req_t *req, cJSON *o)
 
 static esp_err_t h_page(httpd_req_t *req)
 {
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
     httpd_resp_set_type(req, "text/html");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, setup_html_start,
@@ -132,8 +208,13 @@ static esp_err_t h_page(httpd_req_t *req)
 static esp_err_t h_redirect(httpd_req_t *req, httpd_err_code_t err)
 {
     (void)err;
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
+    /* Anything unknown goes to the page: that is what makes a phone's
+     * "sign in to this network" probe open it. */
     httpd_resp_set_status(req, "302 Found");
-    httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
+    httpd_resp_set_hdr(req, "Location", "/");
     return httpd_resp_send(req, "", 0);
 }
 
@@ -146,6 +227,9 @@ static void own_id(char *out, size_t len)
 
 static esp_err_t h_get_config(httpd_req_t *req)
 {
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
     const devcfg_t *c = devcfg();
     char id[24];
     own_id(id, sizeof(id));
@@ -164,6 +248,7 @@ static esp_err_t h_get_config(httpd_req_t *req)
     cJSON_AddNumberToObject(o, "buzzer", c->buzzer_gpio);
     cJSON_AddNumberToObject(o, "lamp", c->lamp_gpio);
     cJSON_AddBoolToObject(o, "lamp_low", c->lamp_active_low);
+    cJSON_AddBoolToObject(o, "ui_pass_set", c->ui_pass[0] != 0);
     return send_json(req, o);
 }
 
@@ -251,6 +336,9 @@ static void start_async_scan(void)
 
 static esp_err_t h_scan(httpd_req_t *req)
 {
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
     char q[16];
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
         strstr(q, "rescan") != NULL) {
@@ -330,6 +418,9 @@ static void take_bool(const cJSON *o, const char *key, bool *dst)
 
 static esp_err_t h_post_config(httpd_req_t *req)
 {
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
     cJSON *in = read_body(req);
     cJSON *out = cJSON_CreateObject();
     if (in == NULL) {
@@ -353,6 +444,14 @@ static esp_err_t h_post_config(httpd_req_t *req)
     take_int(in, "lamp", &c.lamp_gpio);
     take_bool(in, "rgb", &c.led_rgb);
     take_bool(in, "lamp_low", &c.lamp_active_low);
+    take_str(in, "ui_pass", c.ui_pass, sizeof(c.ui_pass));
+    {
+        bool clear = false;
+        take_bool(in, "ui_pass_clear", &clear);
+        if (clear) {
+            c.ui_pass[0] = 0;
+        }
+    }
     cJSON_Delete(in);
 
     if (devcfg_save(&c)) {
@@ -368,8 +467,29 @@ static esp_err_t h_post_config(httpd_req_t *req)
     return send_json(req, out);
 }
 
+static esp_err_t h_status(httpd_req_t *req)
+{
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
+    char wifi[96] = "", mqtt[96] = "", scanner[160] = "";
+    if (s_cb.status) {
+        s_cb.status(wifi, mqtt, scanner, sizeof(scanner));
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "wifi", wifi);
+    cJSON_AddStringToObject(o, "mqtt", mqtt);
+    cJSON_AddStringToObject(o, "scanner", scanner);
+    cJSON_AddNumberToObject(o, "uptime_s", (double)(esp_timer_get_time() / 1000000));
+    cJSON_AddBoolToObject(o, "hotspot", s_active);
+    return send_json(req, o);
+}
+
 static esp_err_t h_test(httpd_req_t *req)
 {
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
     cJSON *in = read_body(req);
     if (in != NULL) {
         const cJSON *w = cJSON_GetObjectItemCaseSensitive(in, "what");
@@ -397,6 +517,9 @@ static esp_err_t h_test(httpd_req_t *req)
 
 static esp_err_t h_reset(httpd_req_t *req)
 {
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
     devcfg_erase();
     cJSON *o = cJSON_CreateObject();
     cJSON_AddBoolToObject(o, "ok", true);
@@ -422,10 +545,7 @@ static void close_portal(void *arg)
     }
     ESP_LOGI(TAG, "setup window over, closing the hotspot");
     s_dns_run = false;
-    if (s_httpd != NULL) {
-        httpd_stop(s_httpd);
-        s_httpd = NULL;
-    }
+    /* The page stays: it is also served on the home network. */
     esp_wifi_set_mode(WIFI_MODE_STA);
 #if !CONFIG_NETLINK_PS_NONE
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
@@ -438,20 +558,44 @@ bool portal_active(void)
     return s_active;
 }
 
-void portal_start(const portal_callbacks_t *cb)
+void portal_init(const portal_callbacks_t *cb)
 {
-    if (s_active) {
+    if (s_httpd != NULL) {
         return;
     }
     if (cb != NULL) {
         s_cb = *cb;
     }
+    const esp_timer_create_args_t ra = { .callback = restart_cb, .name = "portal_rst" };
+    const esp_timer_create_args_t ca = { .callback = close_portal, .name = "portal_close" };
+    esp_timer_create(&ra, &s_restart_timer);
+    esp_timer_create(&ca, &s_close_timer);
 
-    if (s_restart_timer == NULL) {
-        const esp_timer_create_args_t ra = { .callback = restart_cb, .name = "portal_rst" };
-        const esp_timer_create_args_t ca = { .callback = close_portal, .name = "portal_close" };
-        esp_timer_create(&ra, &s_restart_timer);
-        esp_timer_create(&ca, &s_close_timer);
+    httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
+    hc.stack_size = 6144;
+    hc.max_uri_handlers = 10;
+    hc.lru_purge_enable = true;
+    if (httpd_start(&s_httpd, &hc) != ESP_OK) {
+        ESP_LOGE(TAG, "http server failed to start");
+        s_httpd = NULL;
+        return;
+    }
+    register_uri("/", HTTP_GET, h_page);
+    register_uri("/api/config", HTTP_GET, h_get_config);
+    register_uri("/api/status", HTTP_GET, h_status);
+    register_uri("/api/scan", HTTP_GET, h_scan);
+    register_uri("/api/config", HTTP_POST, h_post_config);
+    register_uri("/api/test", HTTP_POST, h_test);
+    register_uri("/api/reset", HTTP_POST, h_reset);
+    httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, h_redirect);
+    ESP_LOGI(TAG, "setup page served on port 80%s",
+             devcfg()->ui_pass[0] ? " (password protected)" : "");
+}
+
+void portal_start(void)
+{
+    if (s_active || s_httpd == NULL) {
+        return;
     }
 
     /* Nobody can be connected yet, so a full blocking scan costs nothing. */
@@ -487,27 +631,11 @@ void portal_start(const portal_callbacks_t *cb)
     /* A sleeping radio makes the page crawl and drops the first DNS query. */
     esp_wifi_set_ps(WIFI_PS_NONE);
 
-    httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
-    hc.stack_size = 6144;
-    hc.max_uri_handlers = 8;
-    hc.lru_purge_enable = true;
-    if (httpd_start(&s_httpd, &hc) != ESP_OK) {
-        ESP_LOGE(TAG, "http server failed to start");
-        return;
-    }
-    register_uri("/", HTTP_GET, h_page);
-    register_uri("/api/config", HTTP_GET, h_get_config);
-    register_uri("/api/scan", HTTP_GET, h_scan);
-    register_uri("/api/config", HTTP_POST, h_post_config);
-    register_uri("/api/test", HTTP_POST, h_test);
-    register_uri("/api/reset", HTTP_POST, h_reset);
-    httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, h_redirect);
-
     s_dns_run = true;
     xTaskCreate(dns_task, "portal_dns", 3072, NULL, 3, NULL);
 
     s_active = true;
     esp_timer_start_once(s_close_timer, PORTAL_LIFETIME_US);
-    ESP_LOGW(TAG, "setup page open: join WiFi \"%s\", then browse to "
+    ESP_LOGW(TAG, "hotspot open: join WiFi \"%s\", then browse to "
                   "http://192.168.4.1/", ap.ap.ssid);
 }
