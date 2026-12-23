@@ -70,6 +70,27 @@ MQTT 5, for request/response (the verdict is matched to its scan by the
 protocol, not by parsing a payload), will-delay, and message expiry. The
 reasoning is in [decisions.md](decisions.md).
 
+## Beeps
+
+An optional passive piezo (*Buzzer*, `idf.py menuconfig`; off unless a GPIO is
+set) can be sounded by the backend. The device never beeps on its own -- the
+scanner already confirms a good scan, so the bridge stays quiet then and is
+for errors and warnings the backend wants noticed.
+
+Two ways in, same value:
+
+```json
+{"seq":100,"color":"#c80000","blink":3,"beep":"error"}
+{"cmd":"beep","beep":{"freq":1000,"on":300,"off":150,"count":3}}
+```
+
+The first rides on a verdict; the second goes to `scanbridge/<id>/config` for
+problems that are not an answer to a scan. `beep` is a name (`error`, `warn`,
+`info`) or an object with optional `freq` (200-8000 Hz), `on` (10-1000 ms),
+`off` (0-1000 ms) and `count` (1-10). Everything is clamped; unreadable values
+are ignored. Beeps are queued and played in order (depth 4, extras dropped),
+never blocking a scan.
+
 ## Only one backend at a time
 
 Every backend subscribes to `scanbridge/+/scan` and answers what it hears, so

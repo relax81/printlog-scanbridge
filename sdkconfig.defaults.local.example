@@ -9,3 +9,11 @@ CONFIG_NETLINK_PASS=""
 
 # Empty disables MQTT and leaves scans on the serial console.
 CONFIG_UPLINK_URI="mqtt://broker.lan:1883"
+
+# ESP32-S3-DevKitC-1 (target esp32s3; run `idf.py set-target esp32s3` first).
+# Onboard WS2812 is GPIO48 (some boards GPIO38) and wants RGB order.
+# Buzzer: GPIO4 -> ~1.2 kOhm -> BC337 base, buzzer between 3V3 and collector.
+# CONFIG_SCANBRIDGE_LED_GPIO=48
+# CONFIG_SCANBRIDGE_LED_ORDER_RGB=y
+# CONFIG_SCANBRIDGE_WIFI_LAMP=n
+# CONFIG_SCANBRIDGE_BUZZER_GPIO=4
