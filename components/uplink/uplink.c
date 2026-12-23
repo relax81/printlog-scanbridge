@@ -119,11 +119,19 @@ static void make_identity(void)
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     snprintf(s_id, sizeof(s_id), "scanbridge-%02x%02x%02x", mac[3], mac[4], mac[5]);
 
-    snprintf(s_topic_scan,   sizeof(s_topic_scan),   "scanbridge/%s/scan",   s_id);
-    snprintf(s_topic_status, sizeof(s_topic_status), "scanbridge/%s/status", s_id);
-    snprintf(s_topic_config, sizeof(s_topic_config), "scanbridge/%s/config", s_id);
-    snprintf(s_topic_verdict, sizeof(s_topic_verdict), "scanbridge/%s/verdict", s_id);
-    snprintf(s_topic_health,  sizeof(s_topic_health),  "scanbridge/%s/health",  s_id);
+    /* Base topic: the one set on the setup page, else scanbridge/<id>, which
+     * is what printlog expects. */
+    char base[TOPIC_MAX - 16];
+    if (devcfg()->mqtt_topic[0]) {
+        strlcpy(base, devcfg()->mqtt_topic, sizeof(base));
+    } else {
+        snprintf(base, sizeof(base), "scanbridge/%s", s_id);
+    }
+    snprintf(s_topic_scan,   sizeof(s_topic_scan),   "%s/scan",   base);
+    snprintf(s_topic_status, sizeof(s_topic_status), "%s/status", base);
+    snprintf(s_topic_config, sizeof(s_topic_config), "%s/config", base);
+    snprintf(s_topic_verdict, sizeof(s_topic_verdict), "%s/verdict", base);
+    snprintf(s_topic_health,  sizeof(s_topic_health),  "%s/health",  base);
 }
 
 static void reserve_seq_block(void)

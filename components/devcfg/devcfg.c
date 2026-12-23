@@ -75,6 +75,7 @@ void devcfg_load(void)
     get_str(h, "wpass", s_cfg.wifi_pass, sizeof(s_cfg.wifi_pass));
     get_str(h, "uri", s_cfg.mqtt_uri, sizeof(s_cfg.mqtt_uri));
     get_str(h, "muser", s_cfg.mqtt_user, sizeof(s_cfg.mqtt_user));
+    get_str(h, "mtopic", s_cfg.mqtt_topic, sizeof(s_cfg.mqtt_topic));
     get_str(h, "mpass", s_cfg.mqtt_pass, sizeof(s_cfg.mqtt_pass));
     get_str(h, "uipass", s_cfg.ui_pass, sizeof(s_cfg.ui_pass));
     get_int(h, "led", &s_cfg.led_gpio);
@@ -128,6 +129,20 @@ bool devcfg_save(const devcfg_t *c)
         c->led_bright < 5 || c->led_bright > 100 || c->buzzer_freq < 200 || c->buzzer_freq > 8000) {
         return false;
     }
+    /* Base topic: no wildcards, no empty levels, no spaces. */
+    const char *t = c->mqtt_topic;
+    size_t tl = strlen(t);
+    if (tl > 0) {
+        if (t[0] == '/' || t[tl - 1] == '/' || strstr(t, "//") != NULL) {
+            return false;
+        }
+        for (size_t i = 0; i < tl; i++) {
+            if ((unsigned char)t[i] <= ' ' || (unsigned char)t[i] > '~' ||
+                t[i] == '+' || t[i] == '#' || t[i] == '$') {
+                return false;
+            }
+        }
+    }
     if (strlen(c->mqtt_uri) > 0 && strstr(c->mqtt_uri, "://") == NULL) {
         return false;
     }
@@ -141,6 +156,7 @@ bool devcfg_save(const devcfg_t *c)
         nvs_set_str(h, "wpass", c->wifi_pass) == ESP_OK &&
         nvs_set_str(h, "uri", c->mqtt_uri) == ESP_OK &&
         nvs_set_str(h, "muser", c->mqtt_user) == ESP_OK &&
+        nvs_set_str(h, "mtopic", c->mqtt_topic) == ESP_OK &&
         nvs_set_str(h, "mpass", c->mqtt_pass) == ESP_OK &&
         nvs_set_str(h, "uipass", c->ui_pass) == ESP_OK &&
         nvs_set_i32(h, "led", c->led_gpio) == ESP_OK &&
