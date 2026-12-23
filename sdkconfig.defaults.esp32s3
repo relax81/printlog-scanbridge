@@ -8,9 +8,9 @@
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=n
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 
-# Onboard WS2812: GPIO38 on board v1.1 (GPIO48 on v1.0). The "RGB" solder
-# bridge next to it must be closed for it to light.
-CONFIG_SCANBRIDGE_LED_GPIO=38
+# Onboard WS2812: GPIO48 on most boards (GPIO38 on DevKitC-1 v1.1). On some the
+# "RGB" solder bridge next to it must be closed for it to light.
+CONFIG_SCANBRIDGE_LED_GPIO=48
 CONFIG_SCANBRIDGE_LED_ORDER_GRB=y
 
 # Piezo through a transistor.

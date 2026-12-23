@@ -34,13 +34,14 @@ button.s{background:#fff;color:#2563eb;border:2px solid #2563eb;padding:.5rem .9
 <div><label>Password <small id="mp"></small></label><input id="mpass" type="password" placeholder="leave empty to keep"></div></div>
 
 <h2>Pins <small>(GPIO number, -1 = not fitted)</small></h2>
-<div class="row"><div><label>Status LED (WS2812)</label><input id="led" type="number" min="-1" max="48"></div>
+<div class="row"><div><label>Status LED (WS2812)</label><input id="led" type="number" min="-1" max="48">
+<button class="s" type="button" onclick="$('led').value=48">Onboard 48</button><button class="s" type="button" onclick="$('led').value=38">Onboard 38</button></div>
 <div><label>Colour order</label><select id="rgb"><option value="0">GRB (usual WS2812B)</option><option value="1">RGB</option></select></div></div>
 <div class="row"><div><label>Second LED (external WS2812B)</label><input id="led2" type="number" min="-1" max="48"></div>
 <div><label>Piezo buzzer</label><input id="buzzer" type="number" min="-1" max="48"></div></div>
 <div class="row"><div><label>WiFi lamp (plain LED)</label><input id="lamp" type="number" min="-1" max="48"></div>
 <div><label>Lamp wiring</label><select id="low"><option value="0">active high</option><option value="1">active low</option></select></div></div>
-<small>ESP32-S3-DevKitC-1: the onboard RGB LED is GPIO 38 (board v1.1) or 48 (v1.0), usually RGB order.
+<small>ESP32-S3-DevKitC-1: the onboard LED is on GPIO 48 on most boards and GPIO 38 on v1.1 (tap the buttons above). On some boards the solder bridge marked &ldquo;RGB&rdquo; next to the LED must be closed first. If the colours are wrong, switch the colour order.
 Piezo: GPIO 4 through a transistor. Pins take effect after saving.</small>
 
 <h2>Test (uses the pins currently saved)</h2>
