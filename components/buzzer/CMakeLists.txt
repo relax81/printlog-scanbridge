@@ -1,5 +1,5 @@
 idf_component_register(
     SRCS "buzzer.c"
     INCLUDE_DIRS "include"
-    REQUIRES devcfg driver esp_timer
+    REQUIRES devcfg esp_driver_ledc
 )
