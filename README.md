@@ -99,11 +99,41 @@ says whether WiFi is up.
 Anything else on the pixel is the backend's verdict. [docs/led.md](docs/led.md)
 has the pin, colour order and reasoning.
 
+## Web flasher and setup page
+
+No toolchain needed for the common case.
+
+1. Open **https://relax81.github.io/printlog-scanbridge/** in Chrome, Edge or
+   Opera, plug the board in over USB and press *Install*. The page flashes the
+   latest build from `master` (ESP32-S3 and ESP32-C5).
+2. The board opens a WiFi network `scanbridge-xxxxxx-setup` (LED flashes
+   purple). Join it; the setup page opens by itself, or browse to
+   `http://192.168.4.1/`.
+3. Enter WiFi, MQTT broker (address, user, password) and, if you like, the
+   pins for the status LED, an external WS2812B, the piezo buzzer and a plain
+   WiFi lamp. *Save and restart.*
+
+Everything is stored in NVS on the device, so the same image works at every
+site. Hold the BOOT button for three seconds to open the page again; it also
+opens by itself when no WiFi is configured or the saved one cannot be reached
+for two minutes, and closes itself after fifteen minutes when WiFi is set.
+The hotspot is open (the WiFi password is typed there), so it is not left
+running on a working device.
+
+The page is built by the `build` workflow and published with GitHub Pages;
+enable it once under *Settings -> Pages -> Source: GitHub Actions*. Builds from
+other branches are available as workflow artifacts (`firmware-esp32s3`, ...).
+
+Building from source keeps working: `sdkconfig.defaults.local` still seeds the
+defaults of a device that has never been configured, and
+`sdkconfig.defaults.<chip>` holds the per-chip board defaults (the S3 one logs
+on the UART/COM port and defaults the onboard LED to GPIO38).
+
 ## Configuration
 
 The optional piezo buzzer is described in [docs/mqtt.md](docs/mqtt.md#beeps).
 
-Credentials live in `sdkconfig.defaults.local`, which is gitignored and picked
+These are build-time defaults; the setup page above overrides them on the device. Credentials can live in `sdkconfig.defaults.local`, which is gitignored and picked
 up automatically. Copy `sdkconfig.defaults.local.example` to start:
 
 ```
