@@ -28,6 +28,8 @@ void devcfg_defaults(devcfg_t *c)
     c->buzzer_freq = 1000;
     c->buzzer_vol = 2;
     c->buzzer_undelivered = true;
+    c->led_mode = 1;
+    c->led_bright = 100;
     c->buzzer_gpio = CONFIG_SCANBRIDGE_BUZZER_GPIO;
 #if CONFIG_SCANBRIDGE_WIFI_LAMP
     c->lamp_gpio = CONFIG_SCANBRIDGE_WIFI_LAMP_GPIO;
@@ -82,6 +84,10 @@ void devcfg_load(void)
     v = s_cfg.buzzer_on; get_int(h, "bon", &v); s_cfg.buzzer_on = v != 0;
     v = s_cfg.buzzer_undelivered; get_int(h, "bund", &v); s_cfg.buzzer_undelivered = v != 0;
     get_int(h, "led2", &s_cfg.led2_gpio);
+    get_int(h, "ledm", &s_cfg.led_mode);
+    get_int(h, "ledb", &s_cfg.led_bright);
+    if (s_cfg.led_mode < 0 || s_cfg.led_mode > 2) s_cfg.led_mode = 1;
+    if (s_cfg.led_bright < 5 || s_cfg.led_bright > 100) s_cfg.led_bright = 100;
     get_int(h, "buzzer", &s_cfg.buzzer_gpio);
     get_int(h, "lamp", &s_cfg.lamp_gpio);
     v = s_cfg.led_rgb;        get_int(h, "rgb", &v);  s_cfg.led_rgb = v != 0;
@@ -118,7 +124,8 @@ bool devcfg_save(const devcfg_t *c)
         }
     }
     if (c->buzzer_pattern < 0 || c->buzzer_pattern > 3 || c->buzzer_vol < 0 ||
-        c->buzzer_vol > 2 || c->buzzer_freq < 200 || c->buzzer_freq > 8000) {
+        c->buzzer_vol > 2 || c->led_mode < 0 || c->led_mode > 2 ||
+        c->led_bright < 5 || c->led_bright > 100 || c->buzzer_freq < 200 || c->buzzer_freq > 8000) {
         return false;
     }
     if (strlen(c->mqtt_uri) > 0 && strstr(c->mqtt_uri, "://") == NULL) {
@@ -143,6 +150,8 @@ bool devcfg_save(const devcfg_t *c)
         nvs_set_i32(h, "bon", c->buzzer_on) == ESP_OK &&
         nvs_set_i32(h, "bund", c->buzzer_undelivered) == ESP_OK &&
         nvs_set_i32(h, "led2", c->led2_gpio) == ESP_OK &&
+        nvs_set_i32(h, "ledm", c->led_mode) == ESP_OK &&
+        nvs_set_i32(h, "ledb", c->led_bright) == ESP_OK &&
         nvs_set_i32(h, "buzzer", c->buzzer_gpio) == ESP_OK &&
         nvs_set_i32(h, "lamp", c->lamp_gpio) == ESP_OK &&
         nvs_set_i32(h, "rgb", c->led_rgb) == ESP_OK &&
