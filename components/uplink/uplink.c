@@ -589,66 +589,6 @@ static void maybe_beep(const cJSON *b)
     }
 }
 
-/*
- * Beeps. "beep" is either a name or an object:
- *   "error" | "warn" | "info"
- *   {"freq":2000,"on":150,"off":100,"count":3}   (every field optional)
- * Names are only shorthand for numbers; the device attaches no meaning to
- * them. Anything unreadable is ignored: a malformed beep must not be able to
- * turn into noise.
- */
-static bool parse_beep(const cJSON *b, uplink_beep_t *out)
-{
-    uplink_beep_t v = { .freq_hz = 2000, .on_ms = 150, .off_ms = 100, .count = 1 };
-
-    if (cJSON_IsString(b)) {
-        const char *n = b->valuestring;
-        if (strcmp(n, "error") == 0) {
-            v = (uplink_beep_t){ 1000, 300, 150, 3 };
-        } else if (strcmp(n, "warn") == 0) {
-            v = (uplink_beep_t){ 1800, 200, 120, 2 };
-        } else if (strcmp(n, "info") == 0) {
-            v = (uplink_beep_t){ 2500, 80, 0, 1 };
-        } else {
-            return false;
-        }
-    } else if (cJSON_IsObject(b)) {
-        const cJSON *f;
-        f = cJSON_GetObjectItemCaseSensitive(b, "freq");
-        if (cJSON_IsNumber(f)) {
-            v.freq_hz = (uint16_t)(f->valuedouble < 200 ? 200 :
-                        f->valuedouble > 8000 ? 8000 : f->valuedouble);
-        }
-        f = cJSON_GetObjectItemCaseSensitive(b, "on");
-        if (cJSON_IsNumber(f)) {
-            v.on_ms = (uint16_t)(f->valuedouble < 10 ? 10 :
-                      f->valuedouble > 1000 ? 1000 : f->valuedouble);
-        }
-        f = cJSON_GetObjectItemCaseSensitive(b, "off");
-        if (cJSON_IsNumber(f)) {
-            v.off_ms = (uint16_t)(f->valuedouble < 0 ? 0 :
-                       f->valuedouble > 1000 ? 1000 : f->valuedouble);
-        }
-        f = cJSON_GetObjectItemCaseSensitive(b, "count");
-        if (cJSON_IsNumber(f)) {
-            v.count = (uint8_t)(f->valuedouble < 1 ? 1 :
-                      f->valuedouble > 10 ? 10 : f->valuedouble);
-        }
-    } else {
-        return false;
-    }
-    *out = v;
-    return true;
-}
-
-static void maybe_beep(const cJSON *b)
-{
-    uplink_beep_t beep;
-    if (b != NULL && s_cb.on_beep && parse_beep(b, &beep)) {
-        s_cb.on_beep(&beep);
-    }
-}
-
 /* ------------------------------------------------------------------ */
 /* events                                                              */
 
