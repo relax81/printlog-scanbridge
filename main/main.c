@@ -387,7 +387,10 @@ static void on_scan(const char *code, size_t len)
      * the scan is held but unanswered, which is the truth and is what should
      * send someone to look at the network. Red says it is gone entirely.
      */
-    switch (uplink_publish_scan(code, len)) {
+    uplink_result_t res = uplink_publish_scan(code, len);
+    portal_event(PORTAL_EV_SCAN, "%s%.60s", res == UPLINK_SENT ? "" :
+                 res == UPLINK_HELD ? "(held, no link) " : "(LOST) ", code);
+    switch (res) {
     case UPLINK_SENT:
         LED_SCAN();
         break;
@@ -405,12 +408,14 @@ static void on_scan(const char *code, size_t len)
 static void on_link_up(void)
 {
     s_scanner_up = true;
+    portal_event(PORTAL_EV_OK, "scanner connected");
     refresh_ready_led();
 }
 
 static void on_link_down(void)
 {
     s_scanner_up = false;
+    portal_event(PORTAL_EV_INFO, "scanner disconnected (asleep or away)");
     refresh_ready_led();
 }
 
@@ -436,12 +441,15 @@ static void on_feedback(const uplink_feedback_t *fb)
 {
     ESP_LOGI(TAG, "verdict: #%02x%02x%02x blink=%u sustain=%" PRIu32 "ms",
              fb->r, fb->g, fb->b, fb->blink, fb->sustain_ms);
+    portal_event(fb->r > fb->g ? PORTAL_EV_ERROR : PORTAL_EV_OK, "answer: %s",
+                 fb->r > fb->g ? "rejected" : (fb->g > fb->r ? "accepted" : "shown"));
     feedback_show(fb);
 }
 
 static void on_uplink_up(void)
 {
     s_uplink_up = true;
+    portal_event(PORTAL_EV_OK, "MQTT connected");
 
     /*
      * This is the rollback gate, and it is deliberately here rather than in
@@ -463,6 +471,7 @@ static void on_uplink_up(void)
 static void on_uplink_down(void)
 {
     s_uplink_up = false;
+    portal_event(PORTAL_EV_WARN, "MQTT connection lost");
     refresh_ready_led();
 }
 
@@ -570,11 +579,14 @@ static void setup_test_led(uint8_t r, uint8_t g, uint8_t b)
     led_flash_us(r, g, b, 1000 * 1000);     /* long enough to look at */
 }
 
-static void setup_status(char *wifi, char *mqtt, char *scanner, size_t len)
+static void setup_status(portal_status_t *out)
 {
-    netlink_status(wifi, 96);
-    uplink_status(mqtt, 96);
-    ble_scanner_summary(scanner, len);
+    int bat = -1;
+    ble_scanner_battery(&bat, NULL);
+    out->mqtt_up = s_uplink_up;
+    out->mqtt_queued = uplink_queued();
+    ble_scanner_info(&out->scanner_state, &out->scanner_seen_s, &out->scans);
+    out->battery_pct = bat;
 }
 
 static const portal_callbacks_t s_portal_cb = {

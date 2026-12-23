@@ -15,13 +15,24 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
+
+typedef struct {
+    bool     mqtt_up;
+    uint32_t mqtt_queued;     /* scans waiting for the broker */
+    int      scanner_state;   /* 0 never found, 1 connected, 2 asleep or away */
+    int      scanner_seen_s;  /* seconds since last seen, -1 never */
+    int      battery_pct;     /* the scanner's, -1 unknown */
+    uint32_t scans;           /* since boot */
+} portal_status_t;
+
+enum { PORTAL_EV_INFO, PORTAL_EV_SCAN, PORTAL_EV_OK, PORTAL_EV_WARN, PORTAL_EV_ERROR };
 
 typedef struct {
     /* Called on the HTTP server task. Both must return quickly. */
     void (*test_beep)(void);
     void (*test_led)(uint8_t r, uint8_t g, uint8_t b);
-    /* One line each, as the heartbeat prints them. */
-    void (*status)(char *wifi, char *mqtt, char *scanner, size_t len);
+    void (*status)(portal_status_t *out);
 } portal_callbacks_t;
 
 /* Starts the web server for the setup page. It stays up for the life of the
@@ -36,3 +47,7 @@ void portal_init(const portal_callbacks_t *cb);
 void portal_start(void);
 
 bool portal_active(void);
+
+/* Adds a line to the event log shown on the page: the last few dozen events,
+ * kept in RAM. Cheap, thread-safe, and fine to call before portal_init(). */
+void portal_event(int type, const char *fmt, ...) __attribute__((format(printf, 2, 3)));

@@ -651,6 +651,12 @@ void netlink_start(void)
 }
 
 
+void netlink_counters(uint32_t *drops, uint32_t *roams)
+{
+    *drops = s_drops;
+    *roams = s_roams;
+}
+
 bool netlink_is_up(void)
 {
     return s_enabled && s_up;

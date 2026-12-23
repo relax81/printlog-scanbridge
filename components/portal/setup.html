@@ -1,109 +1,185 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>scanbridge setup</title>
+<meta name="color-scheme" content="light dark">
+<title>scanbridge</title>
 <style>
-body{font:16px system-ui,sans-serif;max-width:34rem;margin:0 auto;padding:1rem;background:#f4f4f6;color:#222}
-h1{font-size:1.3rem;margin:.2rem 0}h2{font-size:1rem;margin:1.4rem 0 .4rem;border-bottom:1px solid #ccc}
-label{display:block;margin:.6rem 0 .1rem;font-size:.9rem}
-input,select,button{font:inherit;width:100%;box-sizing:border-box;padding:.5rem;border:1px solid #aaa;border-radius:6px;background:#fff}
-button{width:auto;background:#2563eb;color:#fff;border:0;padding:.6rem 1rem;margin:.6rem .4rem 0 0}
-button.s{background:#fff;color:#2563eb;border:2px solid #2563eb;padding:.5rem .9rem}button.r{background:#b91c1c}
+:root{--bg:#f2f3f7;--card:#fff;--fg:#1c1e26;--mut:#6b7080;--line:#dfe2ea;--acc:#2563eb;--ok:#16a34a;--warn:#d97706;--bad:#dc2626;--off:#9aa0b0}
+@media(prefers-color-scheme:dark){:root{--bg:#14161c;--card:#1e2129;--fg:#e8eaf0;--mut:#9aa1b3;--line:#2e323d;--acc:#5b8cff;--ok:#34d27b;--warn:#f0a43a;--bad:#ff6b6b;--off:#6c7384}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header{padding:.9rem 1rem .4rem;max-width:56rem;margin:0 auto}header h1{margin:0;font-size:1.25rem}header small{color:var(--mut)}
+nav{display:flex;gap:.3rem;max-width:56rem;margin:0 auto;padding:0 1rem;border-bottom:1px solid var(--line)}
+nav button{background:none;border:0;border-bottom:3px solid transparent;color:var(--mut);font:inherit;padding:.6rem .9rem;cursor:pointer;width:auto;margin:0;border-radius:0}
+nav button.on{color:var(--fg);border-bottom-color:var(--acc);font-weight:600}
+main{max-width:56rem;margin:0 auto;padding:1rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:.8rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:.9rem 1rem}
+.card h3{margin:0 0 .5rem;font-size:.8rem;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);display:flex;align-items:center;gap:.4rem}
+.dot{width:.7rem;height:.7rem;border-radius:50%;background:var(--off);display:inline-block}.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
+.big{font-size:1.25rem;font-weight:600;margin:.1rem 0}.mut{color:var(--mut);font-size:.85rem}
+.bar{height:.55rem;background:var(--line);border-radius:.3rem;overflow:hidden;margin:.4rem 0}.bar i{display:block;height:100%;background:var(--ok);width:0;transition:width .4s}
+.kv{display:flex;justify-content:space-between;gap:.6rem;padding:.15rem 0;font-size:.9rem}.kv span:first-child{color:var(--mut)}
+.bars{display:inline-flex;gap:2px;align-items:flex-end;height:1rem}.bars i{width:5px;background:var(--line);border-radius:1px}.bars i.f{background:var(--ok)}
+.log{list-style:none;margin:0;padding:0}.log li{display:flex;gap:.7rem;padding:.5rem .2rem;border-bottom:1px solid var(--line)}
+.log time{color:var(--mut);min-width:4.5rem;font-size:.85rem}.log .t1{font-family:ui-monospace,monospace;word-break:break-all}
+.log .t2{color:var(--ok)}.log .t3{color:var(--warn)}.log .t4{color:var(--bad)}
+h2{font-size:1rem;margin:1.4rem 0 .2rem}label{display:block;margin:.7rem 0 .15rem;font-size:.85rem;color:var(--mut)}
+input,select,button{font:inherit;width:100%;padding:.55rem;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg)}
+button{width:auto;background:var(--acc);color:#fff;border:0;padding:.6rem 1rem;margin:.6rem .4rem 0 0;cursor:pointer}
+button.s{background:var(--card);color:var(--acc);border:2px solid var(--acc);padding:.5rem .9rem}button.r{background:var(--bad)}
 button:active{transform:scale(.96);filter:brightness(.85)}button:disabled{opacity:.7}
-button.okf{background:#16a34a!important;color:#fff!important;border-color:#16a34a!important}button.errf{background:#dc2626!important;color:#fff!important;border-color:#dc2626!important}
-#nets{margin-top:.5rem}#nets button{display:block;width:100%;text-align:left;margin:.25rem 0;background:#fff;color:#222;border:1px solid #aaa;padding:.6rem}#nets small{float:right}
-.row{display:flex;gap:.6rem}.row>div{flex:1}small{color:#666}
-#msg{margin:.8rem 0;padding:.6rem;border-radius:6px;display:none;position:sticky;top:.4rem;z-index:5;box-shadow:0 2px 6px #0002}
-.info{background:#e0e7ff;display:block!important}.ok{background:#dcfce7;display:block!important}.err{background:#fee2e2;display:block!important}
+button.okf{background:var(--ok)!important;color:#fff!important;border-color:var(--ok)!important}button.errf{background:var(--bad)!important;color:#fff!important;border-color:var(--bad)!important}
+.row{display:flex;gap:.6rem}.row>div{flex:1}
+#nets{margin-top:.5rem}#nets button{display:block;width:100%;text-align:left;margin:.25rem 0;background:var(--card);color:var(--fg);border:1px solid var(--line);padding:.6rem}#nets small{float:right;color:var(--mut)}
+#msg{margin:0 0 .8rem;padding:.6rem;border-radius:8px;display:none;position:sticky;top:.4rem;z-index:5;box-shadow:0 2px 8px #0003;background:var(--card);border:1px solid var(--line)}
+#msg.info,#msg.ok,#msg.err{display:block}#msg.ok{border-color:var(--ok)}#msg.err{border-color:var(--bad)}
+.hide{display:none}small{color:var(--mut)}.ck{display:flex;gap:.5rem;align-items:center;color:var(--fg)}.ck input{width:auto}
 </style></head><body>
-<h1>scanbridge setup</h1>
-<small id="info"></small>
-<div id="st" style="background:#fff;border:1px solid #ddd;border-radius:6px;padding:.5rem;margin:.6rem 0;font-size:.85rem;font-family:monospace;word-break:break-all"></div>
+<header><h1>scanbridge</h1><small id="info"></small></header>
+<nav><button id="t-ov" class="on" data-i="Overview" onclick="tab('ov')"></button><button id="t-lg" data-i="Log" onclick="tab('lg')"></button><button id="t-se" data-i="Settings" onclick="tab('se')"></button></nav>
+<main>
 <div id="msg"></div>
 
+<section id="p-ov"><div class="grid">
+ <div class="card"><h3><span class="dot" id="sd"></span><span data-i="Scanner"></span></h3>
+  <div class="big" id="ss"></div><div class="mut" id="ssub"></div>
+  <div id="bat"><div class="bar"><i id="bati"></i></div><div class="mut" id="batt"></div></div>
+  <div class="kv"><span data-i="Scans since start"></span><span id="sc">-</span></div></div>
+ <div class="card"><h3><span class="dot" id="wd"></span>WiFi</h3>
+  <div class="big" id="ws"></div><div class="mut"><span class="bars" id="wbars"><i style="height:30%"></i><i style="height:55%"></i><i style="height:78%"></i><i style="height:100%"></i></span> <span id="wq"></span></div>
+  <div class="kv"><span data-i="Address"></span><span id="wip">-</span></div>
+  <div class="kv"><span data-i="Reconnects"></span><span id="wdr">-</span></div></div>
+ <div class="card"><h3><span class="dot" id="md"></span>MQTT</h3>
+  <div class="big" id="ms"></div><div class="mut" id="mq"></div></div>
+ <div class="card"><h3 data-i="Device"></h3>
+  <div class="kv"><span data-i="Running for"></span><span id="up">-</span></div>
+  <div class="kv"><span data-i="Free memory"></span><span id="hp">-</span></div>
+  <div class="kv"><span data-i="Firmware"></span><span id="fw">-</span></div>
+  <div class="kv"><span data-i="Setup hotspot"></span><span id="hs">-</span></div></div>
+ <div class="card"><h3 data-i="Try it"></h3><div class="mut" data-i="Plays on the pins that are saved."></div>
+  <button class="s" onclick="fb(this,()=>t('beep'),'ok')" data-i="Beep"></button>
+  <button class="s" onclick="fb(this,()=>t('led','red'),'ok')" data-i="Red"></button>
+  <button class="s" onclick="fb(this,()=>t('led','green'),'ok')" data-i="Green"></button>
+  <button class="s" onclick="fb(this,()=>t('led','blue'),'ok')" data-i="Blue"></button></div>
+</div></section>
+
+<section id="p-lg" class="hide"><div class="card"><ul class="log" id="log"></ul><div class="mut" id="logempty" data-i="Nothing yet. Scans and connection changes show up here."></div></div>
+ <p class="mut" data-i="Only the last 40 events are kept, in memory, and they are gone after a restart."></p></section>
+
+<section id="p-se" class="hide">
 <h2>WiFi</h2>
-<label>Network name (2.4 GHz)</label>
-<input id="ssid" autocomplete="off" autocapitalize="off">
-<div id="nets"></div>
-<button class="s" type="button" onclick="fb(this,()=>scan(true),'Found')">Scan for networks</button>
-<label>Password <small id="wp"></small></label>
-<input id="wpass" type="password" autocomplete="off" placeholder="leave empty to keep">
+<label data-i="Network name (2.4 GHz)"></label><input id="ssid" autocomplete="off" autocapitalize="off"><div id="nets"></div>
+<button class="s" onclick="fb(this,()=>scan(true),'ok')" data-i="Scan for networks"></button>
+<label><span data-i="Password"></span> <small id="wp"></small></label><input id="wpass" type="password" autocomplete="off" data-ph="leave empty to keep">
 
-<h2>MQTT broker</h2>
-<label>Address</label>
-<input id="uri" placeholder="mqtt://192.168.1.10:1883" autocapitalize="off">
-<div class="row"><div><label>User</label><input id="muser" autocapitalize="off"></div>
-<div><label>Password <small id="mp"></small></label><input id="mpass" type="password" placeholder="leave empty to keep"></div></div>
+<h2>MQTT</h2>
+<label data-i="Broker address"></label><input id="uri" placeholder="mqtt://192.168.1.10:1883" autocapitalize="off">
+<div class="row"><div><label data-i="User"></label><input id="muser" autocapitalize="off"></div>
+<div><label><span data-i="Password"></span> <small id="mp"></small></label><input id="mpass" type="password" data-ph="leave empty to keep"></div></div>
 
-<h2>Pins <small>(GPIO number, -1 = not fitted)</small></h2>
-<div class="row"><div><label>Status LED (WS2812)</label><input id="led" type="number" min="-1" max="48">
-<button class="s" type="button" onclick="$('led').value=48">Onboard 48</button><button class="s" type="button" onclick="$('led').value=38">Onboard 38</button></div>
-<div><label>Colour order</label><select id="rgb"><option value="0">GRB (usual WS2812B)</option><option value="1">RGB</option></select></div></div>
-<div class="row"><div><label>Second LED (external WS2812B)</label><input id="led2" type="number" min="-1" max="48"></div>
-<div><label>Piezo buzzer</label><input id="buzzer" type="number" min="-1" max="48"></div></div>
-<div class="row"><div><label>WiFi lamp (plain LED)</label><input id="lamp" type="number" min="-1" max="48"></div>
-<div><label>Lamp wiring</label><select id="low"><option value="0">active high</option><option value="1">active low</option></select></div></div>
-<small>ESP32-S3-DevKitC-1: the onboard LED is on GPIO 48 on most boards and GPIO 38 on v1.1 (tap the buttons above). On some boards the solder bridge marked &ldquo;RGB&rdquo; next to the LED must be closed first. If the colours are wrong, switch the colour order.
-Piezo: GPIO 4 through a transistor. Pins take effect after saving.</small>
+<h2 data-i="Pins"></h2><div class="mut" data-i="GPIO number, -1 = not fitted. Applies after saving."></div>
+<div class="row"><div><label data-i="Status LED (WS2812)"></label><input id="led" type="number" min="-1" max="48">
+<button class="s" onclick="$('led').value=48">48</button><button class="s" onclick="$('led').value=38">38</button></div>
+<div><label data-i="Colour order"></label><select id="rgb"><option value="0">GRB (WS2812B)</option><option value="1">RGB</option></select></div></div>
+<div class="mut" data-i="Onboard LED: GPIO 48 on most ESP32-S3 boards, 38 on DevKitC-1 v1.1. On some boards the solder bridge marked RGB must be closed first. Wrong colours? Switch the order."></div>
+<div class="row"><div><label data-i="Second LED (external WS2812B)"></label><input id="led2" type="number" min="-1" max="48"></div>
+<div><label data-i="Buzzer"></label><input id="buzzer" type="number" min="-1" max="48"></div></div>
+<div class="row"><div><label data-i="WiFi lamp (plain LED)"></label><input id="lamp" type="number" min="-1" max="48"></div>
+<div><label data-i="Lamp wiring"></label><select id="low"><option value="0">active high</option><option value="1">active low</option></select></div></div>
 
-<h2>Test (uses the pins currently saved)</h2>
-<button class="s" type="button" onclick="fb(this,()=>t('beep'),'Sent')">Beep</button>
-<button class="s" type="button" onclick="fb(this,()=>t('led','red'),'Sent')">LED red</button>
-<button class="s" type="button" onclick="fb(this,()=>t('led','green'),'Sent')">LED green</button>
-<button class="s" type="button" onclick="fb(this,()=>t('led','blue'),'Sent')">LED blue</button>
+<h2 data-i="Setup page password"></h2><small id="upw"></small>
+<label data-i="Password for this page (empty = none)"></label><input id="uipass" type="password" autocomplete="new-password" data-ph="leave empty to keep">
+<label class="ck"><input id="uiclr" type="checkbox"> <span data-i="Remove the password"></span></label>
+<div class="mut" data-i="Forgotten? Hold BOOT for 10 seconds: the password is cleared and the board restarts."></div>
 
-<h2>Setup page password <small id="upw"></small></h2>
-<label>Password for this page (empty = none)</label>
-<input id="uipass" type="password" autocomplete="new-password" placeholder="leave empty to keep">
-<label style="display:flex;gap:.5rem;align-items:center"><input id="uiclr" type="checkbox" style="width:auto"> Remove the password</label>
-<small>The page is always reachable on your home network at this device's address. With a password, your browser asks for it (any user name).
-Forgotten? Hold BOOT for 10 seconds: the password is cleared and the board restarts.</small>
-
-<p><button type="button" onclick="fb(this,save,'Saved')">Save and restart</button>
-<button class="r" type="button" onclick="fb(this,reset,'Erased')">Forget all settings</button></p>
-
+<p><button onclick="fb(this,save,'ok')" data-i="Save and restart"></button>
+<button class="r" onclick="fb(this,reset,'ok')" data-i="Forget all settings"></button></p>
+</section>
+</main>
 <script>
 const $=i=>document.getElementById(i);
-async function fb(btn,fn,okText){
- const old=btn.textContent;btn.disabled=true;btn.textContent='Working...';
- let good=true;
- try{const r=await fn();if(r===false)good=false;}catch(e){good=false;}
- btn.disabled=false;btn.textContent=good?(okText||'Done'):'Failed';
- btn.classList.add(good?'okf':'errf');
- setTimeout(()=>{btn.textContent=old;btn.classList.remove('okf','errf');},1600);
-}
+const D={de:{
+'Overview':'Übersicht','Log':'Log','Settings':'Einstellungen','Scanner':'Scanner','Scans since start':'Scans seit Start','Address':'Adresse','Reconnects':'Verbindungsabbrüche','Device':'Gerät','Running for':'Läuft seit','Free memory':'Freier Speicher','Firmware':'Firmware','Setup hotspot':'Einrichtungs-WLAN','Try it':'Ausprobieren','Plays on the pins that are saved.':'Nutzt die gespeicherten Pins.','Beep':'Piepton','Red':'Rot','Green':'Grün','Blue':'Blau',
+'Nothing yet. Scans and connection changes show up here.':'Noch nichts. Scans und Verbindungswechsel erscheinen hier.','Only the last 40 events are kept, in memory, and they are gone after a restart.':'Es werden nur die letzten 40 Ereignisse im Speicher gehalten; nach einem Neustart sind sie weg.',
+'Network name (2.4 GHz)':'WLAN-Name (2,4 GHz)','Scan for networks':'Netzwerke suchen','Password':'Passwort','Broker address':'Broker-Adresse','User':'Benutzer','Pins':'Pins','GPIO number, -1 = not fitted. Applies after saving.':'GPIO-Nummer, -1 = nicht verbaut. Gilt nach dem Speichern.','Status LED (WS2812)':'Status-LED (WS2812)','Colour order':'Farbreihenfolge',
+'Onboard LED: GPIO 48 on most ESP32-S3 boards, 38 on DevKitC-1 v1.1. On some boards the solder bridge marked RGB must be closed first. Wrong colours? Switch the order.':'Onboard-LED: GPIO 48 bei den meisten ESP32-S3-Boards, 38 beim DevKitC-1 v1.1. Bei manchen Boards muss erst die Lötbrücke „RGB“ geschlossen werden. Falsche Farben? Reihenfolge umstellen.',
+'Second LED (external WS2812B)':'Zweite LED (extern, WS2812B)','Buzzer':'Buzzer','WiFi lamp (plain LED)':'WLAN-Lampe (einfache LED)','Lamp wiring':'Lampen-Anschluss','Setup page password':'Passwort der Einrichtungsseite','Password for this page (empty = none)':'Passwort für diese Seite (leer = keins)','Remove the password':'Passwort entfernen','Forgotten? Hold BOOT for 10 seconds: the password is cleared and the board restarts.':'Vergessen? BOOT 10 Sekunden halten: Das Passwort wird gelöscht und das Board startet neu.','Save and restart':'Speichern und neu starten','Forget all settings':'Alle Einstellungen löschen',
+'connected':'verbunden','asleep or away':'schläft oder ist weg','never found':'noch nicht gefunden','last seen':'zuletzt gesehen','ago':'her','battery':'Akku','Pull the trigger to wake it.':'Abzug ziehen, um ihn zu wecken.','Wake it with the trigger, check it is in Bluetooth (BLE) mode and not paired to a phone.':'Mit dem Abzug wecken, prüfen ob er im Bluetooth-(BLE-)Modus ist und nicht mit einem Handy gekoppelt.',
+'not connected':'nicht verbunden','No WiFi set up':'Kein WLAN eingerichtet','Excellent':'Sehr gut','Good':'Gut','Fair':'Mittel','Weak':'Schwach','signal':'Signal','connected to the broker':'mit dem Broker verbunden','not set up':'nicht eingerichtet','scans waiting':'Scans warten','none waiting':'nichts wartet','no connection to the broker':'keine Verbindung zum Broker',
+'open':'offen','closed':'zu','now':'jetzt','s':'s','min':'Min.','h':'Std.','(one is saved)':'(eins ist gespeichert)','(set)':'(gesetzt)','(none)':'(keins)','leave empty to keep':'leer lassen = behalten','Working...':'Läuft...','OK':'OK','Failed':'Fehlgeschlagen',
+'Saved. The bridge restarts now - reconnect your phone to your normal WiFi.':'Gespeichert. Die Bridge startet neu - verbinde dein Handy wieder mit deinem normalen WLAN.','Not saved: ':'Nicht gespeichert: ','Scanning... the page may stall for a moment.':'Suche läuft... die Seite kann kurz stocken.','networks found - tap one.':'Netzwerke gefunden - eins antippen.','Scan did not finish, try again.':'Suche nicht fertig, nochmal versuchen.','Forget WiFi, MQTT and pin settings?':'WLAN, MQTT und Pins vergessen?','Settings erased. The bridge restarts and opens its setup WiFi again.':'Einstellungen gelöscht. Die Bridge startet neu und öffnet ihr Einrichtungs-WLAN wieder.','Test failed':'Test fehlgeschlagen'}};
+const L=(navigator.language||'en').slice(0,2)=='de'?'de':'en';
+const tr=k=>(L=='de'&&D.de[k])||k;
+document.documentElement.lang=L;
+document.querySelectorAll('[data-i]').forEach(e=>e.textContent=tr(e.dataset.i));
+document.querySelectorAll('[data-ph]').forEach(e=>e.placeholder=tr(e.dataset.ph));
 function msg(t,c){const m=$('msg');m.textContent=t;m.className=c||'';}
 async function j(u,o){const r=await fetch(u,o);return r.json();}
+async function post(u,b){return j(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});}
+async function fb(btn,fn){
+ const old=btn.textContent;btn.disabled=true;btn.textContent=tr('Working...');
+ let good=true;try{if(await fn()===false)good=false;}catch(e){good=false;}
+ btn.disabled=false;btn.textContent=good?tr('OK'):tr('Failed');btn.classList.add(good?'okf':'errf');
+ setTimeout(()=>{btn.textContent=old;btn.classList.remove('okf','errf');},1500);
+}
+let cur='ov',timer=null;
+function tab(n){cur=n;for(const k of['ov','lg','se']){$('p-'+k).classList.toggle('hide',k!=n);$('t-'+k).classList.toggle('on',k==n);}poll();}
+function dur(s){if(s<60)return s+' '+tr('s');if(s<3600)return Math.floor(s/60)+' '+tr('min');return Math.floor(s/3600)+' '+tr('h')+' '+Math.floor(s%3600/60)+' '+tr('min');}
+function ago(s){return s<5?tr('now'):dur(s)+' '+tr('ago');}
+function setdot(id,c){$(id).className='dot '+c;}
+function render(s){
+ $('info').textContent=s.id+' · '+s.chip+' · '+s.version;
+ const c=s.scanner;
+ if(c.state==1){setdot('sd','ok');$('ss').textContent=tr('connected');$('ssub').textContent='';}
+ else if(c.state==2){setdot('sd','warn');$('ss').textContent=tr('asleep or away');$('ssub').textContent=tr('last seen')+' '+ago(c.seen_s)+'. '+tr('Pull the trigger to wake it.');}
+ else{setdot('sd','bad');$('ss').textContent=tr('never found');$('ssub').textContent=tr('Wake it with the trigger, check it is in Bluetooth (BLE) mode and not paired to a phone.');}
+ $('bat').classList.toggle('hide',c.battery<0);
+ if(c.battery>=0){$('bati').style.width=c.battery+'%';$('bati').style.background=c.battery<20?'var(--bad)':c.battery<40?'var(--warn)':'var(--ok)';$('batt').textContent=tr('battery')+' '+c.battery+' %';}
+ $('sc').textContent=c.scans;
+ const w=s.wifi;
+ if(w.up){setdot('wd','ok');$('ws').textContent=w.ssid;$('wip').textContent=w.ip;
+  const q=w.rssi>-55?'Excellent':w.rssi>-67?'Good':w.rssi>-75?'Fair':'Weak';
+  $('wq').textContent=tr(q)+' ('+w.rssi+' dBm)';const n=w.rssi>-55?4:w.rssi>-67?3:w.rssi>-75?2:1;
+  [...$('wbars').children].forEach((b,i)=>b.classList.toggle('f',i<n));}
+ else{setdot('wd',w.configured?'bad':'warn');$('ws').textContent=w.configured?tr('not connected'):tr('No WiFi set up');$('wq').textContent='';$('wip').textContent='-';[...$('wbars').children].forEach(b=>b.classList.remove('f'));}
+ $('wdr').textContent=w.drops;
+ const m=s.mqtt;
+ if(!m.configured){setdot('md','warn');$('ms').textContent=tr('not set up');$('mq').textContent='';}
+ else if(m.up){setdot('md','ok');$('ms').textContent=tr('connected');$('mq').textContent=m.queued?m.queued+' '+tr('scans waiting'):tr('none waiting');}
+ else{setdot('md','bad');$('ms').textContent=tr('not connected');$('mq').textContent=(m.queued?m.queued+' '+tr('scans waiting')+'. ':'')+tr('no connection to the broker');}
+ $('up').textContent=dur(s.uptime_s);$('hp').textContent=Math.round(s.heap/1024)+' KB';$('fw').textContent=s.version;$('hs').textContent=s.hotspot?tr('open'):tr('closed');
+}
+function renderLog(l){
+ const u=$('log');u.textContent='';$('logempty').classList.toggle('hide',l.length>0);
+ const ic=['·','▮','✓','!','✕'];
+ l.forEach(e=>{const li=document.createElement('li');const t=document.createElement('time');t.textContent=ago(e.age_s);
+  const x=document.createElement('span');x.className='t'+e.type;x.textContent=ic[e.type]+' '+e.text;  /* textContent: scan codes come from outside */
+  li.appendChild(t);li.appendChild(x);u.appendChild(li);});
+}
+async function poll(){
+ clearTimeout(timer);
+ try{if(cur=='ov')render(await j('/api/status'));else if(cur=='lg')renderLog(await j('/api/log'));}catch(e){}
+ if(cur!='se')timer=setTimeout(poll,cur=='lg'?2500:3000);
+}
+async function t(what,color){try{const r=await post('/api/test',{what,color});return r.ok!==false;}catch(e){msg(tr('Test failed'),'err');return false;}}
 async function load(){
  const c=await j('/api/config');
- $('info').textContent=c.id+' - '+c.chip+' - firmware '+c.version;
  for(const k of['ssid','uri','muser','led','led2','buzzer','lamp'])$(k).value=c[k];
  $('rgb').value=c.rgb?1:0;$('low').value=c.lamp_low?1:0;
- $('wp').textContent=c.wifi_pass_set?'(one is saved)':'';
- $('mp').textContent=c.mqtt_pass_set?'(one is saved)':'';
- $('upw').textContent=c.ui_pass_set?'(set)':'(none)';
+ $('wp').textContent=c.wifi_pass_set?tr('(one is saved)'):'';$('mp').textContent=c.mqtt_pass_set?tr('(one is saved)'):'';
+ $('upw').textContent=c.ui_pass_set?tr('(set)'):tr('(none)');
 }
-function render(l){
- const box=$('nets');box.textContent='';
- l.forEach(n=>{const b=document.createElement('button');b.type='button';
-  b.textContent=n.ssid;const sm=document.createElement('small');sm.textContent=n.rssi+' dBm';b.appendChild(sm);
-  b.onclick=()=>{$('ssid').value=n.ssid;$('wpass').focus();};box.appendChild(b);});
-}
+function render_nets(l){const b=$('nets');b.textContent='';l.forEach(n=>{const e=document.createElement('button');e.type='button';e.textContent=n.ssid;const sm=document.createElement('small');sm.textContent=n.rssi+' dBm';e.appendChild(sm);e.onclick=()=>{$('ssid').value=n.ssid;$('wpass').focus();};b.appendChild(e);});}
 async function scan(fresh){
- if(fresh)msg('Scanning... the page may stall for a moment.','info');
+ if(fresh)msg(tr('Scanning... the page may stall for a moment.'),'info');
  let tries=0;
  for(;;){
-  try{
-   const r=await j('/api/scan'+(fresh&&tries===0?'?rescan=1':''));
-   render(r.nets);
-   if(!r.busy){if(fresh)msg(r.nets.length+' networks found - tap one.','ok');return true;}
-  }catch(e){}
-  if(++tries>20){msg('Scan did not finish, try again.','err');return false;}
+  try{const r=await j('/api/scan'+(fresh&&tries===0?'?rescan=1':''));render_nets(r.nets);
+   if(!r.busy){if(fresh)msg(r.nets.length+' '+tr('networks found - tap one.'),'ok');return true;}}catch(e){}
+  if(++tries>20){msg(tr('Scan did not finish, try again.'),'err');return false;}
   await new Promise(x=>setTimeout(x,1500));
  }
 }
-async function post(u,b){return j(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});}
-async function t(what,color){try{const r=await post('/api/test',{what,color});return r.ok!==false;}catch(e){msg('Test failed','err');return false;}}
 async function save(){
  const b={ssid:$('ssid').value,uri:$('uri').value,muser:$('muser').value,
   led:+$('led').value,led2:+$('led2').value,buzzer:+$('buzzer').value,lamp:+$('lamp').value,
@@ -113,21 +189,14 @@ async function save(){
  if($('uipass').value)b.ui_pass=$('uipass').value;
  if($('uiclr').checked)b.ui_pass_clear=true;
  try{const r=await post('/api/config',b);
-  if(r.ok){msg('Saved. The bridge restarts now - reconnect your phone to your normal WiFi.','ok');return true;}
-  msg('Not saved: '+(r.error||'invalid values'),'err');return false;
- }catch(e){msg('Saved, probably - the bridge is restarting.','ok');return true;}
+  if(r.ok){msg(tr('Saved. The bridge restarts now - reconnect your phone to your normal WiFi.'),'ok');return true;}
+  msg(tr('Not saved: ')+(r.error||''),'err');return false;
+ }catch(e){msg(tr('Saved. The bridge restarts now - reconnect your phone to your normal WiFi.'),'ok');return true;}
 }
 async function reset(){
- if(!confirm('Forget WiFi, MQTT and pin settings?'))return false;
+ if(!confirm(tr('Forget WiFi, MQTT and pin settings?')))return false;
  try{await post('/api/reset',{});}catch(e){}
- msg('Settings erased. The bridge restarts and opens this setup page again.','ok');
+ msg(tr('Settings erased. The bridge restarts and opens its setup WiFi again.'),'ok');return true;
 }
-async function status(){
- try{const r=await j('/api/status');
-  $('st').textContent='WiFi: '+r.wifi+'\nMQTT: '+r.mqtt+'\nScanner: '+r.scanner+'\nUp '+Math.round(r.uptime_s/60)+' min';
-  $('st').style.whiteSpace='pre-wrap';
- }catch(e){}
- setTimeout(status,5000);
-}
-load();scan(false);status();
+load();scan(false);poll();
 </script></body></html>
