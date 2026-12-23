@@ -70,6 +70,10 @@ static void led_show(uint8_t r, uint8_t g, uint8_t b)
     if (!s_led_any) {
         return;
     }
+    const int br = devcfg()->led_bright;
+    r = (uint8_t)((r * br + 99) / 100 * (r > 0));
+    g = (uint8_t)((g * br + 99) / 100 * (g > 0));
+    b = (uint8_t)((b * br + 99) / 100 * (b > 0));
     xSemaphoreTake(s_led_lock, portMAX_DELAY);
     for (int i = 0; i < LED_COUNT; i++) {
         if (s_leds[i] != NULL) {
@@ -80,6 +84,8 @@ static void led_show(uint8_t r, uint8_t g, uint8_t b)
     xSemaphoreGive(s_led_lock);
 }
 
+/* The resting colour. Only mode 0 (always on) shows it; otherwise the LED is
+ * dark between events. Feedback pulses and flashes use led_flash/led_fb. */
 static void led_base(uint8_t r, uint8_t g, uint8_t b)
 {
     s_base_r = r; s_base_g = g; s_base_b = b;
@@ -102,13 +108,34 @@ static void led_flash_us(uint8_t r, uint8_t g, uint8_t b, uint64_t us)
     esp_timer_start_once(s_led_off_timer, us);
 }
 
+/* Event flash (scan sent/held/lost): hidden only when the LED is off. */
 static void led_flash(uint8_t r, uint8_t g, uint8_t b)
 {
+    if (devcfg()->led_mode == 2) {
+        return;
+    }
     led_flash_us(r, g, b, LED_PULSE_US);
 }
 
-#define LED_READY()      led_base(0, 0, 10)    /* dim blue: can answer */
-#define LED_NOTREADY()   led_base(24, 10, 0)   /* amber: cannot answer */
+static void led_ready_base(uint8_t r, uint8_t g, uint8_t b)
+{
+    if (devcfg()->led_mode != 0) {
+        r = g = b = 0;
+    }
+    led_base(r, g, b);
+}
+
+/* Verdict colours from the backend: shown unless the LED is off. */
+static void led_fb(uint8_t r, uint8_t g, uint8_t b)
+{
+    if (devcfg()->led_mode == 2) {
+        r = g = b = 0;
+    }
+    led_base(r, g, b);
+}
+
+#define LED_READY()      led_ready_base(0, 0, 10)    /* dim blue: can answer */
+#define LED_NOTREADY()   led_ready_base(24, 10, 0)   /* amber: cannot answer */
 
 /* No LED_ACCEPTED / LED_REJECTED. What a verdict looks like is the backend's
  * decision now, arriving as colour, blink and sustain -- see feedback_show().
@@ -201,8 +228,8 @@ static void fb_step(void *arg)
     if (s_fb_phases_left > 0) {
         s_fb_phases_left--;
         s_fb_on = !s_fb_on;
-        led_base(s_fb_on ? s_fb_r : 0, s_fb_on ? s_fb_g : 0,
-                 s_fb_on ? s_fb_b : 0);
+        led_fb(s_fb_on ? s_fb_r : 0, s_fb_on ? s_fb_g : 0,
+               s_fb_on ? s_fb_b : 0);
         esp_timer_start_once(s_fb_timer, FB_BLINK_HALF_MS * 1000);
         return;
     }
@@ -211,7 +238,7 @@ static void fb_step(void *arg)
         /* Blinking done; hold the colour for the requested time. */
         uint32_t hold = s_fb_sustain_ms;
         s_fb_sustain_ms = 0;
-        led_base(s_fb_r, s_fb_g, s_fb_b);
+        led_fb(s_fb_r, s_fb_g, s_fb_b);
         esp_timer_start_once(s_fb_timer, (uint64_t)hold * 1000);
         return;
     }
@@ -236,7 +263,7 @@ static void feedback_show(const uplink_feedback_t *fb)
     if (fb->blink == 0 && fb->sustain_ms == 0) {
         /* Solid, held until the next scan. */
         s_latched = true;
-        led_base(s_fb_r, s_fb_g, s_fb_b);
+        led_fb(s_fb_r, s_fb_g, s_fb_b);
         return;
     }
     /* sustain 0 with blinking still latches -- the colour stays after the
@@ -343,18 +370,32 @@ static void wifi_lamp_init(void) { }
  * each other's way for no gain.
  */
 static volatile bool s_scanner_up;
+/* The scanner sleeps after a minute or so and drops the link: that is normal,
+ * not a fault. Once it has been connected since boot, asleep counts as fine. */
+static volatile bool s_scanner_seen;
 static volatile bool s_uplink_up;
 /* An update in flight ends in a reboot, so the device cannot promise an answer
  * to anything scanned now. Amber is the honest colour for that -- it already
  * means "cannot answer", and this is one more reason to be unable to. */
 static volatile bool s_updating;
 
+/* Mode 1 ("only when needed"): the LED is dark at rest. A real problem, WiFi
+ * or broker gone or an update running, is a short amber blink every few
+ * seconds. A sleeping scanner is not a problem. */
+static void led_problem_tick(void *arg)
+{
+    (void)arg;
+    if (devcfg()->led_mode == 1 && !s_latched && (!s_uplink_up || s_updating)) {
+        led_flash_us(70, 30, 0, 150 * 1000);
+    }
+}
+
 static void refresh_ready_led(void)
 {
     if (s_latched) {
         return;   /* a held verdict outranks readiness */
     }
-    if (s_scanner_up && s_uplink_up && !s_updating) {
+    if ((s_scanner_up || s_scanner_seen) && s_uplink_up && !s_updating) {
         LED_READY();
     } else {
         LED_NOTREADY();
@@ -414,6 +455,7 @@ static void on_scan(const char *code, size_t len)
 static void on_link_up(void)
 {
     s_scanner_up = true;
+    s_scanner_seen = true;
     portal_event(PORTAL_EV_OK, "scanner connected");
     refresh_ready_led();
 }
@@ -720,6 +762,12 @@ void app_main(void)
         .callback = fb_step, .name = "led_feedback",
     };
     ESP_ERROR_CHECK(esp_timer_create(&fargs, &s_fb_timer));
+    static esp_timer_handle_t s_problem_timer;
+    const esp_timer_create_args_t pargs = {
+        .callback = led_problem_tick, .name = "led_problem",
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&pargs, &s_problem_timer));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(s_problem_timer, 5 * 1000 * 1000));
 
     /* Order matters only here: netlink creates the default event loop that
      * uplink registers on, and uplink waits for an IP before connecting. */

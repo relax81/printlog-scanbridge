@@ -84,6 +84,10 @@ button.okf{background:var(--ok)!important;color:#fff!important;border-color:var(
 <div class="row"><div><label data-i="User"></label><input id="muser" autocapitalize="off"></div>
 <div><label><span data-i="Password"></span> <small id="mp"></small></label><input id="mpass" type="password" data-ph="leave empty to keep"></div></div>
 
+<h2 data-i="Status LED behaviour"></h2>
+<div class="row"><div><label data-i="Mode"></label><select id="lmode"><option value="1" data-i="Only when needed"></option><option value="0" data-i="Always on"></option><option value="2" data-i="Off"></option></select></div>
+<div><label><span data-i="Brightness"></span> <span id="lbv"></span></label><input id="lbr" type="range" min="5" max="100" step="5" oninput="$('lbv').textContent=this.value+' %'"></div></div>
+<div class="mut" data-i="Only when needed: dark at rest, lights up for a scan and the answer to it, and blinks amber every few seconds while WiFi or the broker is down. A sleeping scanner is normal and not shown as a fault. Off: never lit, except the Try-it buttons and a short purple flash when the setup hotspot opens. Applies after saving."></div>
 <h2 data-i="Pins"></h2><div class="mut" data-i="GPIO number, -1 = not fitted. Applies after saving."></div>
 <div class="row"><div><label data-i="Status LED (WS2812)"></label><input id="led" type="number" min="-1" max="48">
 <button class="s" onclick="$('led').value=48">48</button><button class="s" onclick="$('led').value=38">38</button></div>
@@ -124,7 +128,7 @@ const D={de:{
 'connected':'verbunden','asleep or away':'schläft oder ist weg','never found':'noch nicht gefunden','last seen':'zuletzt gesehen','ago':'her','battery':'Akku','Pull the trigger to wake it.':'Abzug ziehen, um ihn zu wecken.','Wake it with the trigger, check it is in Bluetooth (BLE) mode and not paired to a phone.':'Mit dem Abzug wecken, prüfen ob er im Bluetooth-(BLE-)Modus ist und nicht mit einem Handy gekoppelt.',
 'not connected':'nicht verbunden','No WiFi set up':'Kein WLAN eingerichtet','Excellent':'Sehr gut','Good':'Gut','Fair':'Mittel','Weak':'Schwach','signal':'Signal','connected to the broker':'mit dem Broker verbunden','not set up':'nicht eingerichtet','scans waiting':'Scans warten','none waiting':'nichts wartet','no connection to the broker':'keine Verbindung zum Broker',
 'open':'offen','closed':'zu','now':'jetzt','s':'s','min':'Min.','h':'Std.','(one is saved)':'(eins ist gespeichert)','(set)':'(gesetzt)','(none)':'(keins)','leave empty to keep':'leer lassen = behalten','Working...':'Läuft...','OK':'OK','Failed':'Fehlgeschlagen',
-'Saved. The bridge restarts now - reconnect your phone to your normal WiFi.':'Gespeichert. Die Bridge startet neu - verbinde dein Handy wieder mit deinem normalen WLAN.','Not saved: ':'Nicht gespeichert: ','Scanning... the page may stall for a moment.':'Suche läuft... die Seite kann kurz stocken.','networks found - tap one.':'Netzwerke gefunden - eins antippen.','Scan did not finish, try again.':'Suche nicht fertig, nochmal versuchen.','Forget WiFi, MQTT and pin settings?':'WLAN, MQTT und Pins vergessen?','Settings erased. The bridge restarts and opens its setup WiFi again.':'Einstellungen gelöscht. Die Bridge startet neu und öffnet ihr Einrichtungs-WLAN wieder.','Test failed':'Test fehlgeschlagen','Scanner codes':'Scanner-Codes','Scan these with the C750 straight from the screen. Hold the scanner steady and scan one code at a time. Keep the screen brightness up.':'Diese Codes mit dem C750 direkt vom Bildschirm scannen. Scanner ruhig halten und immer nur einen Code scannen. Bildschirmhelligkeit hoch stellen.'}};
+'Saved. The bridge restarts now - reconnect your phone to your normal WiFi.':'Gespeichert. Die Bridge startet neu - verbinde dein Handy wieder mit deinem normalen WLAN.','Not saved: ':'Nicht gespeichert: ','Scanning... the page may stall for a moment.':'Suche läuft... die Seite kann kurz stocken.','networks found - tap one.':'Netzwerke gefunden - eins antippen.','Scan did not finish, try again.':'Suche nicht fertig, nochmal versuchen.','Forget WiFi, MQTT and pin settings?':'WLAN, MQTT und Pins vergessen?','Settings erased. The bridge restarts and opens its setup WiFi again.':'Einstellungen gelöscht. Die Bridge startet neu und öffnet ihr Einrichtungs-WLAN wieder.','Test failed':'Test fehlgeschlagen','Scanner codes':'Scanner-Codes','Status LED behaviour':'Verhalten der Status-LED','Mode':'Modus','Only when needed':'Nur bei Bedarf','Always on':'Immer an','Off':'Aus','Brightness':'Helligkeit','Only when needed: dark at rest, lights up for a scan and the answer to it, and blinks amber every few seconds while WiFi or the broker is down. A sleeping scanner is normal and not shown as a fault. Off: never lit, except the Try-it buttons and a short purple flash when the setup hotspot opens. Applies after saving.':'Nur bei Bedarf: im Ruhezustand dunkel, leuchtet bei einem Scan und der Antwort darauf und blinkt alle paar Sekunden orange, solange WLAN oder Broker weg sind. Ein schlafender Scanner ist normal und kein Fehler. Aus: nie an, außer bei „Ausprobieren“ und einem kurzen violetten Aufleuchten, wenn der Einrichtungs-Hotspot aufgeht. Gilt nach dem Speichern.','asleep (normal)':'schläft (normal)','Pull the trigger to wake it. Scans still arrive once it wakes.':'Abzug ziehen weckt ihn. Scans kommen danach wieder an.','last known':'zuletzt','Scan these with the C750 straight from the screen. Hold the scanner steady and scan one code at a time. Keep the screen brightness up.':'Diese Codes mit dem C750 direkt vom Bildschirm scannen. Scanner ruhig halten und immer nur einen Code scannen. Bildschirmhelligkeit hoch stellen.'}};
 let L;try{L=localStorage.getItem('sb_lang');}catch(e){}
 if(L!='de'&&L!='en')L=(navigator.language||'en').slice(0,2)=='de'?'de':'en';
 const tr=k=>(L=='de'&&D.de[k])||k;
@@ -206,10 +210,10 @@ function render(s){
  $('info').textContent=s.id+' · '+s.chip+' · '+s.version;
  const c=s.scanner;
  if(c.state==1){setdot('sd','ok');$('ss').textContent=tr('connected');$('ssub').textContent='';}
- else if(c.state==2){setdot('sd','warn');$('ss').textContent=tr('asleep or away');$('ssub').textContent=tr('last seen')+' '+ago(c.seen_s)+'. '+tr('Pull the trigger to wake it.');}
+ else if(c.state==2){setdot('sd','off');$('ss').textContent=tr('asleep (normal)');$('ssub').textContent=tr('last seen')+' '+ago(c.seen_s)+'. '+tr('Pull the trigger to wake it. Scans still arrive once it wakes.');}
  else{setdot('sd','bad');$('ss').textContent=tr('never found');$('ssub').textContent=tr('Wake it with the trigger, check it is in Bluetooth (BLE) mode and not paired to a phone.');}
  $('bat').classList.toggle('hide',c.battery<0);
- if(c.battery>=0){$('bati').style.width=c.battery+'%';$('bati').style.background=c.battery<20?'var(--bad)':c.battery<40?'var(--warn)':'var(--ok)';$('batt').textContent=tr('battery')+' '+c.battery+' %';}
+ if(c.battery>=0){$('bati').style.width=c.battery+'%';$('bati').style.background=c.battery<20?'var(--bad)':c.battery<40?'var(--warn)':'var(--ok)';$('batt').textContent=tr('battery')+' '+c.battery+' %'+(c.state==1?'':' ('+tr('last known')+')');}
  $('sc').textContent=c.scans;
  const w=s.wifi;
  if(w.up){setdot('wd','ok');$('ws').textContent=w.ssid;$('wip').textContent=w.ip;
@@ -240,7 +244,7 @@ async function t(what,color){try{const r=await post('/api/test',{what,color,patt
 async function load(){
  const c=await j('/api/config');
  for(const k of['ssid','uri','muser','led','led2','buzzer','lamp'])$(k).value=c[k];
- $('rgb').value=c.rgb?1:0;$('low').value=c.lamp_low?1:0;
+ $('rgb').value=c.rgb?1:0;$('lmode').value=c.led_mode;$('lbr').value=c.led_bright;$('lbv').textContent=c.led_bright+' %';$('low').value=c.lamp_low?1:0;
  $('wp').textContent=c.wifi_pass_set?tr('(one is saved)'):'';$('mp').textContent=c.mqtt_pass_set?tr('(one is saved)'):'';
  $('bon').checked=c.buzzer_on;$('bund').checked=c.buzzer_undelivered;$('bpat').value=c.buzzer_pattern;$('bvol').value=c.buzzer_vol;$('bfreq').value=c.buzzer_freq;$('bfv').textContent=c.buzzer_freq+' Hz';
  $('upw').textContent=c.ui_pass_set?tr('(set)'):tr('(none)');
@@ -260,7 +264,7 @@ async function save(){
  const b={ssid:$('ssid').value,uri:$('uri').value,muser:$('muser').value,
   led:+$('led').value,led2:+$('led2').value,buzzer:+$('buzzer').value,lamp:+$('lamp').value,
   rgb:$('rgb').value==='1',lamp_low:$('low').value==='1',
-  buzzer_on:$('bon').checked,buzzer_undelivered:$('bund').checked,buzzer_pattern:+$('bpat').value,buzzer_vol:+$('bvol').value,buzzer_freq:+$('bfreq').value};
+  led_mode:+$('lmode').value,led_bright:+$('lbr').value,buzzer_on:$('bon').checked,buzzer_undelivered:$('bund').checked,buzzer_pattern:+$('bpat').value,buzzer_vol:+$('bvol').value,buzzer_freq:+$('bfreq').value};
  if($('wpass').value)b.wifi_pass=$('wpass').value;
  if($('mpass').value)b.mqtt_pass=$('mpass').value;
  if($('uipass').value)b.ui_pass=$('uipass').value;

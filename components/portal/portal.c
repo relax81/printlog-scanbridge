@@ -280,6 +280,8 @@ static esp_err_t h_get_config(httpd_req_t *req)
     cJSON_AddNumberToObject(o, "led", c->led_gpio);
     cJSON_AddBoolToObject(o, "rgb", c->led_rgb);
     cJSON_AddNumberToObject(o, "led2", c->led2_gpio);
+    cJSON_AddNumberToObject(o, "led_mode", c->led_mode);
+    cJSON_AddNumberToObject(o, "led_bright", c->led_bright);
     cJSON_AddNumberToObject(o, "buzzer", c->buzzer_gpio);
     cJSON_AddNumberToObject(o, "lamp", c->lamp_gpio);
     cJSON_AddBoolToObject(o, "lamp_low", c->lamp_active_low);
@@ -480,6 +482,8 @@ static esp_err_t h_post_config(httpd_req_t *req)
     take_str(in, "mqtt_pass", c.mqtt_pass, sizeof(c.mqtt_pass));
     take_int(in, "led", &c.led_gpio);
     take_int(in, "led2", &c.led2_gpio);
+    take_int(in, "led_mode", &c.led_mode);
+    take_int(in, "led_bright", &c.led_bright);
     take_int(in, "buzzer", &c.buzzer_gpio);
     take_int(in, "lamp", &c.lamp_gpio);
     take_bool(in, "rgb", &c.led_rgb);
