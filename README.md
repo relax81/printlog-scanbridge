@@ -198,6 +198,9 @@ beep, trigger, sleep, stored scans) to scan straight from the
 screen, with a short "back to the bridge" sequence on top. Factory reset sits
 in a collapsed section. The barcodes (Code 128) are drawn in the browser, so
 the firmware stores only the text.
+The same codes as printable PDFs with bookmarks:
+[English](docs/scanner-codes/netum-c750-codes-en.pdf) and
+[Deutsch](docs/scanner-codes/netum-c750-codes-de.pdf).
 
 The status LED has three modes on the page (Settings, saved in the device):
 *Only when needed* (default; dark at rest, lights up for a scan and its answer,

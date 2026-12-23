@@ -112,7 +112,82 @@ static uint32_t s_setup_ms;         /* connect -> setup complete, last time */
 static uint32_t s_link_s;           /* how long the previous link lasted */
 static uint8_t  s_disc_reason;      /* HCI reason of the last disconnect */
 
-static void cmd_kick_if_pending(void);
+/* ------------------------------------------------------------------ */
+/* scanner settings over the command characteristic (C750 only)        */
+/*
+ * The C750 takes its setting barcodes as text written to the command
+ * characteristic, the same way %BAT_VOL# works. Only a fixed set is allowed,
+ * so the setup page cannot be used to push arbitrary strings at the scanner.
+ *
+ * The scanner keeps these settings itself and never reports them back, so the
+ * bridge does not know what is set now. It only remembers what it sent since
+ * boot (state 2) and what is waiting for the scanner to wake (state 1). A
+ * sleeping scanner cannot be written to; the value waits for the next link.
+ * The commands go out one at a time with a pause: the scanner beeps for each.
+ */
+#define CMD_SLOTS 4
+typedef struct {
+    const char *name;     /* what the setup page calls it */
+    const char *prefix;   /* the barcode text before the value */
+    const char *values;   /* allowed values, space separated */
+} cmd_slot_t;
+
+static const cmd_slot_t s_slots[CMD_SLOTS] = {
+    { "volume",    "$BUZZ#", "0 1 2 3" },                        /* mute, loud, medium, quiet */
+    { "pitch",     "$BUZZ#", "4 5" },                            /* high, low */
+    { "vibration", "$MOTO#", "0 1" },
+    { "sleep",     "$RF#ST", "02 06 10 20 60 <0 H0 00" },        /* 1 3 5 10 30 min, 1 h, 2 h, never */
+};
+static volatile uint8_t s_cmd_state[CMD_SLOTS];   /* 0 nothing, 1 waiting, 2 sent */
+static char             s_cmd_val[CMD_SLOTS][4];
+static esp_timer_handle_t s_cmd_timer;
+
+static void cmd_flush(void *arg)
+{
+    (void)arg;
+    if (!s_linked || s_conn_handle == BLE_HS_CONN_HANDLE_NONE || s_tx_val_handle == 0) {
+        return;   /* the next link kicks it again */
+    }
+    for (int i = 0; i < CMD_SLOTS; i++) {
+        if (s_cmd_state[i] != 1) {
+            continue;
+        }
+        char buf[16];
+        int n = snprintf(buf, sizeof(buf), "%s%s", s_slots[i].prefix, s_cmd_val[i]);
+        int rc = ble_gattc_write_no_rsp_flat(s_conn_handle, s_tx_val_handle, buf, (uint16_t)n);
+        if (rc == 0) {
+            s_cmd_state[i] = 2;
+            ESP_LOGI(TAG, "scanner setting sent: %s", buf);
+        } else {
+            ESP_LOGW(TAG, "scanner setting %s failed: %d", buf, rc);
+        }
+        for (int j = i + 1; j < CMD_SLOTS; j++) {
+            if (s_cmd_state[j] == 1) {
+                esp_timer_start_once(s_cmd_timer, 900 * 1000);
+                break;
+            }
+        }
+        return;
+    }
+}
+
+static void cmd_kick(uint64_t delay_us)
+{
+    if (s_cmd_timer != NULL) {
+        esp_timer_stop(s_cmd_timer);
+        esp_timer_start_once(s_cmd_timer, delay_us);
+    }
+}
+
+static void cmd_kick_if_pending(void)
+{
+    for (int i = 0; i < CMD_SLOTS; i++) {
+        if (s_cmd_state[i] == 1) {
+            cmd_kick(2000 * 1000);   /* after the battery query */
+            return;
+        }
+    }
+}
 
 /* ------------------------------------------------------------------ */
 /* battery                                                             */
@@ -937,83 +1012,6 @@ void ble_scanner_start(const ble_scanner_callbacks_t *cb)
     nimble_port_freertos_init(host_task);
 }
 
-
-/* ------------------------------------------------------------------ */
-/* scanner settings over the command characteristic (C750 only)        */
-/*
- * The C750 takes its setting barcodes as text written to the command
- * characteristic, the same way %BAT_VOL# works. Only a fixed set is allowed,
- * so the setup page cannot be used to push arbitrary strings at the scanner.
- *
- * The scanner keeps these settings itself and never reports them back, so the
- * bridge does not know what is set now. It only remembers what it sent since
- * boot (state 2) and what is waiting for the scanner to wake (state 1). A
- * sleeping scanner cannot be written to; the value waits for the next link.
- * The commands go out one at a time with a pause: the scanner beeps for each.
- */
-#define CMD_SLOTS 4
-typedef struct {
-    const char *name;     /* what the setup page calls it */
-    const char *prefix;   /* the barcode text before the value */
-    const char *values;   /* allowed values, space separated */
-} cmd_slot_t;
-
-static const cmd_slot_t s_slots[CMD_SLOTS] = {
-    { "volume",    "$BUZZ#", "0 1 2 3" },                        /* mute, loud, medium, quiet */
-    { "pitch",     "$BUZZ#", "4 5" },                            /* high, low */
-    { "vibration", "$MOTO#", "0 1" },
-    { "sleep",     "$RF#ST", "02 06 10 20 60 <0 H0 00" },        /* 1 3 5 10 30 min, 1 h, 2 h, never */
-};
-static volatile uint8_t s_cmd_state[CMD_SLOTS];   /* 0 nothing, 1 waiting, 2 sent */
-static char             s_cmd_val[CMD_SLOTS][4];
-static esp_timer_handle_t s_cmd_timer;
-
-static void cmd_flush(void *arg)
-{
-    (void)arg;
-    if (!s_linked || s_conn_handle == BLE_HS_CONN_HANDLE_NONE || s_tx_val_handle == 0) {
-        return;   /* the next link kicks it again */
-    }
-    for (int i = 0; i < CMD_SLOTS; i++) {
-        if (s_cmd_state[i] != 1) {
-            continue;
-        }
-        char buf[16];
-        int n = snprintf(buf, sizeof(buf), "%s%s", s_slots[i].prefix, s_cmd_val[i]);
-        int rc = ble_gattc_write_no_rsp_flat(s_conn_handle, s_tx_val_handle, buf, (uint16_t)n);
-        if (rc == 0) {
-            s_cmd_state[i] = 2;
-            ESP_LOGI(TAG, "scanner setting sent: %s", buf);
-        } else {
-            ESP_LOGW(TAG, "scanner setting %s failed: %d", buf, rc);
-        }
-        for (int j = i + 1; j < CMD_SLOTS; j++) {
-            if (s_cmd_state[j] == 1) {
-                esp_timer_start_once(s_cmd_timer, 900 * 1000);
-                break;
-            }
-        }
-        return;
-    }
-}
-
-static void cmd_kick(uint64_t delay_us)
-{
-    if (s_cmd_timer != NULL) {
-        esp_timer_stop(s_cmd_timer);
-        esp_timer_start_once(s_cmd_timer, delay_us);
-    }
-}
-
-static void cmd_kick_if_pending(void)
-{
-    for (int i = 0; i < CMD_SLOTS; i++) {
-        if (s_cmd_state[i] == 1) {
-            cmd_kick(2000 * 1000);   /* after the battery query */
-            return;
-        }
-    }
-}
 
 #if CONFIG_BLE_SCANNER_PROFILE_NETUM_C750
 int ble_scanner_set(const char *slot, const char *value)
