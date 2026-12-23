@@ -38,6 +38,18 @@ typedef struct {
 } uplink_feedback_t;
 
 /*
+ * A tone the backend wants played: `count` beeps of `freq_hz`, each `on_ms`
+ * long, `off_ms` apart. Like the LED verdict it is a rendering instruction;
+ * what a given sound means is the backend's business. Clamped by the parser.
+ */
+typedef struct {
+    uint16_t freq_hz;
+    uint16_t on_ms;
+    uint16_t off_ms;
+    uint8_t  count;
+} uplink_beep_t;
+
+/*
  * Reported on the esp-mqtt event task. Do not block in them.
  *
  * on_feedback is the reason this device exists: the answer for a scan, in the
@@ -61,6 +73,12 @@ typedef struct {
      * about MQTT and must not learn about firmware.
      */
     void (*on_ota)(const char *url, const char *sha256);
+    /*
+     * The backend asked for a sound: either a "beep" in a verdict or a
+     * {"cmd":"beep"} on the config topic (for problems that are not an answer
+     * to a scan). Never called for a good scan -- the scanner confirms those.
+     */
+    void (*on_beep)(const uplink_beep_t *beep);
 } uplink_callbacks_t;
 
 /* Starts the client and its publisher task. Returns immediately; the

@@ -3,7 +3,7 @@ menu "Status LED"
 config SCANBRIDGE_LED_GPIO
     int "WS2812 data GPIO"
     default 10
-    range 0 28
+    range 0 48
     help
         Data-in pin for the single WS2812 that carries link state and the
         backend's verdict.
@@ -66,7 +66,7 @@ config SCANBRIDGE_WIFI_LAMP_GPIO
     int "Onboard LED GPIO"
     depends on SCANBRIDGE_WIFI_LAMP
     default 27
-    range 0 28
+    range 0 48
     help
         GPIO27 is the XIAO ESP32-C5's yellow user LED.
 

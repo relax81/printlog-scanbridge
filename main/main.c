@@ -23,6 +23,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "led_strip.h"
+#include "buzzer.h"
 #include "nvs_flash.h"
 
 #include "battery.h"
@@ -503,11 +504,18 @@ static void on_ota_request(const char *url, const char *sha256)
     }
 }
 
+/* esp-mqtt event task: buzzer_play() only queues and returns. */
+static void on_beep_request(const uplink_beep_t *b)
+{
+    buzzer_play(b->freq_hz, b->on_ms, b->off_ms, b->count);
+}
+
 static const uplink_callbacks_t s_uplink_cb = {
     .on_feedback = on_feedback,
     .on_up = on_uplink_up,
     .on_down = on_uplink_down,
     .on_ota = on_ota_request,
+    .on_beep = on_beep_request,
 };
 
 /*
@@ -555,6 +563,7 @@ void app_main(void)
 
     led_init();
     wifi_lamp_init();
+    buzzer_init();
     battery_init();
 
     /* Created here rather than in led_init(): its callback is the feedback

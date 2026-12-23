@@ -101,6 +101,8 @@ has the pin, colour order and reasoning.
 
 ## Configuration
 
+The optional piezo buzzer is described in [docs/mqtt.md](docs/mqtt.md#beeps).
+
 Credentials live in `sdkconfig.defaults.local`, which is gitignored and picked
 up automatically. Copy `sdkconfig.defaults.local.example` to start:
 
