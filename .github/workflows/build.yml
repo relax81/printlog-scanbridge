@@ -61,6 +61,9 @@ jobs:
 
   deploy:
     if: github.event_name != 'pull_request'
+    # Fails until Pages is switched on (Settings -> Pages -> Source: GitHub
+    # Actions); that must not turn the firmware build red.
+    continue-on-error: true
     needs: site
     runs-on: ubuntu-latest
     permissions:
