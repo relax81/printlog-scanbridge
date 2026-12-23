@@ -167,47 +167,105 @@ static esp_err_t h_get_config(httpd_req_t *req)
     return send_json(req, o);
 }
 
+/*
+ * Network list.
+ *
+ * A scan makes the radio visit every channel, and while it is away the
+ * hotspot is deaf: a phone talking to it stalls or drops the page. So the
+ * list is taken once *before* the hotspot opens (nobody is connected yet) and
+ * kept; the Scan button asks for a fresh one, which runs in the background in
+ * short slices, and the page polls for the result instead of waiting on one
+ * long request.
+ */
+#define NETS_MAX 20
+
+typedef struct { char ssid[33]; int8_t rssi; } net_t;
+static net_t         s_nets[NETS_MAX];
+static int           s_nets_n;
+static volatile bool s_scanning;
+static bool          s_scan_handler;
+
+static void collect_scan(void)
+{
+    uint16_t n = 0;
+    esp_wifi_scan_get_ap_num(&n);
+    if (n > 40) {
+        n = 40;
+    }
+    wifi_ap_record_t *recs = calloc(n ? n : 1, sizeof(*recs));
+    int count = 0;
+    if (recs != NULL && esp_wifi_scan_get_ap_records(&n, recs) == ESP_OK) {
+        for (uint16_t i = 0; i < n && count < NETS_MAX; i++) {
+            const char *ssid = (const char *)recs[i].ssid;
+            if (ssid[0] == 0) {
+                continue;
+            }
+            bool dup = false;
+            for (int k = 0; k < count; k++) {
+                if (strcmp(s_nets[k].ssid, ssid) == 0) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                strlcpy(s_nets[count].ssid, ssid, sizeof(s_nets[count].ssid));
+                s_nets[count].rssi = recs[i].rssi;
+                count++;
+            }
+        }
+        s_nets_n = count;
+    } else {
+        esp_wifi_clear_ap_list();
+    }
+    free(recs);
+}
+
+static void on_scan_done(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    (void)arg; (void)base; (void)id; (void)data;
+    if (s_scanning) {
+        collect_scan();
+        s_scanning = false;
+    }
+}
+
+static void start_async_scan(void)
+{
+    if (s_scanning) {
+        return;
+    }
+    if (!s_scan_handler) {
+        esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_SCAN_DONE,
+                                   on_scan_done, NULL);
+        s_scan_handler = true;
+    }
+    wifi_scan_config_t sc = {
+        .scan_type = WIFI_SCAN_TYPE_ACTIVE,
+        .scan_time = { .active = { .min = 40, .max = 90 } },
+    };
+    s_scanning = true;
+    if (esp_wifi_scan_start(&sc, false) != ESP_OK) {
+        s_scanning = false;     /* busy (the join task is scanning) */
+    }
+}
+
 static esp_err_t h_scan(httpd_req_t *req)
 {
-    cJSON *arr = cJSON_CreateArray();
-    wifi_scan_config_t sc = { .scan_type = WIFI_SCAN_TYPE_ACTIVE };
-    if (esp_wifi_scan_start(&sc, true) == ESP_OK) {
-        uint16_t n = 0;
-        esp_wifi_scan_get_ap_num(&n);
-        if (n > 40) {
-            n = 40;
-        }
-        wifi_ap_record_t *recs = calloc(n ? n : 1, sizeof(*recs));
-        if (recs != NULL && esp_wifi_scan_get_ap_records(&n, recs) == ESP_OK) {
-            int added = 0;
-            for (uint16_t i = 0; i < n && added < SCAN_LIST_MAX; i++) {
-                const char *ssid = (const char *)recs[i].ssid;
-                if (ssid[0] == 0) {
-                    continue;
-                }
-                bool dup = false;
-                for (cJSON *e = arr->child; e != NULL; e = e->next) {
-                    cJSON *s = cJSON_GetObjectItem(e, "ssid");
-                    if (s && strcmp(s->valuestring, ssid) == 0) {
-                        dup = true;
-                        break;
-                    }
-                }
-                if (dup) {
-                    continue;
-                }
-                cJSON *e = cJSON_CreateObject();
-                cJSON_AddStringToObject(e, "ssid", ssid);
-                cJSON_AddNumberToObject(e, "rssi", recs[i].rssi);
-                cJSON_AddItemToArray(arr, e);
-                added++;
-            }
-        } else {
-            esp_wifi_clear_ap_list();
-        }
-        free(recs);
+    char q[16];
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
+        strstr(q, "rescan") != NULL) {
+        start_async_scan();
     }
-    return send_json(req, arr);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "busy", s_scanning);
+    cJSON *arr = cJSON_AddArrayToObject(o, "nets");
+    for (int i = 0; i < s_nets_n; i++) {
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddStringToObject(e, "ssid", s_nets[i].ssid);
+        cJSON_AddNumberToObject(e, "rssi", s_nets[i].rssi);
+        cJSON_AddItemToArray(arr, e);
+    }
+    return send_json(req, o);
 }
 
 static cJSON *read_body(httpd_req_t *req)
@@ -394,6 +452,17 @@ void portal_start(const portal_callbacks_t *cb)
         const esp_timer_create_args_t ca = { .callback = close_portal, .name = "portal_close" };
         esp_timer_create(&ra, &s_restart_timer);
         esp_timer_create(&ca, &s_close_timer);
+    }
+
+    /* Nobody can be connected yet, so a full blocking scan costs nothing. */
+    {
+        wifi_scan_config_t sc = {
+            .scan_type = WIFI_SCAN_TYPE_ACTIVE,
+            .scan_time = { .active = { .min = 100, .max = 200 } },
+        };
+        if (esp_wifi_scan_start(&sc, true) == ESP_OK) {
+            collect_scan();
+        }
     }
 
     if (!s_netif_made) {

@@ -18,3 +18,7 @@ CONFIG_SCANBRIDGE_BUZZER_GPIO=4
 
 # No plain LED to use as a WiFi lamp; the pixel does that job.
 CONFIG_SCANBRIDGE_WIFI_LAMP=n
+
+# The XIAO C5 battery divider (enable on GPIO26) does not exist on this board,
+# and on the S3 GPIO26 is a flash/PSRAM line (SPICS1): never drive it.
+CONFIG_BATTERY_SENSE=n

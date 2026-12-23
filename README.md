@@ -124,6 +124,10 @@ The page is built by the `build` workflow and published with GitHub Pages;
 enable it once under *Settings -> Pages -> Source: GitHub Actions*. Builds from
 other branches are available as workflow artifacts (`firmware-esp32s3`, ...).
 
+If the board restarts in a loop with "Brownout detector was triggered", the USB supply is too weak for the WiFi radio's start-up peak: use a charger or a direct port instead of a hub, and a short, good cable.
+
+To update an already set-up device, use the web flasher **without** ticking *Erase*: the settings live in their own flash area and survive. Over MQTT (`ota` command) they survive too.
+
 Building from source keeps working: `sdkconfig.defaults.local` still seeds the
 defaults of a device that has never been configured, and
 `sdkconfig.defaults.<chip>` holds the per-chip board defaults (the S3 one logs
