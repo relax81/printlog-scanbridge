@@ -21,7 +21,7 @@ config BLE_SCANNER_ENCRYPT
 
 choice BLE_SCANNER_PROFILE
     prompt "Scanner model"
-    default BLE_SCANNER_PROFILE_SA1100
+    default BLE_SCANNER_PROFILE_NETUM_C750
     help
         Which scanner this bridge talks to. The data path is the same shape
         for both -- ASCII barcode plus CR over a notify characteristic -- and
