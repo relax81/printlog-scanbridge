@@ -22,8 +22,3 @@ CONFIG_SCANBRIDGE_WIFI_LAMP=n
 # The XIAO C5 battery divider (enable on GPIO26) does not exist on this board,
 # and on the S3 GPIO26 is a flash/PSRAM line (SPICS1): never drive it.
 CONFIG_BATTERY_SENSE=n
-
-# Brownout during the first, full RF calibration on a weak USB supply: lower
-# the radio's peak transmit power. A bridge sits next to its router anyway.
-# The brownout detector itself stays on.
-CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=12
