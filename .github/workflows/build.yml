@@ -21,11 +21,24 @@ jobs:
           esp_idf_version: v6.0.2
           target: ${{ matrix.target }}
           path: .
-          command: idf.py build merge-bin -o merged.bin
+          command: idf.py build
       - name: Collect images
+        # Separate parts, not one merged image: a merged image is padded with
+        # 0xFF between the parts and would wipe the NVS area (WiFi, MQTT, pins,
+        # scanner bond) on every update.
         run: |
-          mkdir -p out
-          cp build/merged.bin out/${{ matrix.target }}.bin
+          mkdir -p out/${{ matrix.target }}
+          python3 - <<'PY'
+          import json, os, shutil
+          t = "${{ matrix.target }}"
+          fa = json.load(open("build/flasher_args.json"))
+          parts = []
+          for off, f in sorted(fa["flash_files"].items(), key=lambda kv: int(kv[0], 16)):
+              name = os.path.basename(f)
+              shutil.copy(os.path.join("build", f), f"out/{t}/{name}")
+              parts.append({"path": f"firmware/{t}/{name}", "offset": int(off, 16)})
+          json.dump(parts, open(f"out/{t}-parts.json", "w"))
+          PY
           cp build/scanbridge.bin out/${{ matrix.target }}-ota.bin
       - uses: actions/upload-artifact@v4
         with:
@@ -49,10 +62,18 @@ jobs:
         run: |
           mkdir -p public/firmware
           cp site/index.html public/
-          cp firmware/esp32s3.bin firmware/esp32c5.bin public/firmware/
+          cp -r firmware/esp32s3 firmware/esp32c5 public/firmware/
           cp firmware/esp32s3-ota.bin firmware/esp32c5-ota.bin public/firmware/
           VERSION="$(git rev-parse --short HEAD)"
-          sed "s/__VERSION__/${VERSION}/" site/manifest.template.json > public/manifest.json
+          python3 - "$VERSION" <<'PY'
+          import json, sys
+          chips = {"ESP32-S3": "esp32s3", "ESP32-C5": "esp32c5"}
+          builds = [{"chipFamily": c, "parts": json.load(open(f"firmware/{t}-parts.json"))}
+                    for c, t in chips.items()]
+          json.dump({"name": "printlog scan-bridge", "version": sys.argv[1],
+                     "new_install_prompt_erase": True, "builds": builds},
+                    open("public/manifest.json", "w"), indent=1)
+          PY
           sed -i "s/__VERSION__/${VERSION}/" public/index.html
           touch public/.nojekyll
       - uses: actions/upload-pages-artifact@v3
