@@ -20,6 +20,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /* Brings up the station and returns immediately. Joining, retrying and roaming
  * all happen on a private task. Safe to call with no SSID configured, in which
