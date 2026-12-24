@@ -792,6 +792,7 @@ static esp_err_t h_update(httpd_req_t *req)
         return send_json(req, o);
     }
     esp_err_t e = send_json(req, o);
+    vTaskDelay(pdMS_TO_TICKS(800));   /* let the reply leave before the reboot */
     updater_upload_done(true, "uploaded from the setup page");   /* drains, then reboots */
     return e;
 }
