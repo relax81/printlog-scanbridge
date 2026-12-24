@@ -127,3 +127,5 @@ The firmware cannot help here: it renders the verdict it is given and has no
 way to know two arrived. Preventing it is the backend's job, and the pattern
 that works is for a backend to answer only devices it has claimed rather than
 everything on the topic.
+
+A verdict may carry a `reason` string. It does not change the light; it is shown in the log after `answer: rejected`.

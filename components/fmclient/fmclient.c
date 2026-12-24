@@ -326,6 +326,13 @@ static void classify(const http_t *h, const char *resp, fmc_result_t *r)
 /* The same three conditions before any request. false = r says why. */
 static bool precheck(fmc_result_t *r)
 {
+    if (devcfg()->fm_key[0] != 0 && devcfg()->ui_pass[0] == 0) {
+        /* The key is only kept on a device whose page is protected. */
+        set_reason(r, "auth");
+        r->queued = true;
+        strlcpy(r->detail, "set a setup page password first", sizeof(r->detail));
+        return false;
+    }
     if (devcfg()->fm_key[0] == 0) {
         set_reason(r, "auth");
         r->queued = true;
@@ -733,4 +740,15 @@ void fmclient_retry_now(void)
     s_not_before_us = 0;
     xSemaphoreGive(s_mu);
     kick();
+}
+
+bool fmclient_paused(void)
+{
+    if (s_mu == NULL) {
+        return false;
+    }
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    bool p = s_n > 0 && s_q[0].parked;
+    xSemaphoreGive(s_mu);
+    return p;
 }
