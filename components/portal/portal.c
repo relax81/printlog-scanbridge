@@ -19,6 +19,7 @@
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "mbedtls/base64.h"
+#include "apitest.h"
 #include "netlink.h"
 #include "updater.h"
 #include "sdkconfig.h"
@@ -808,6 +809,45 @@ static esp_err_t h_reset(httpd_req_t *req)
     return e;
 }
 
+static esp_err_t h_apitest_post(httpd_req_t *req)
+{
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
+    char key[160] = "";
+    int runs = 2;
+    cJSON *in = read_body(req);
+    if (in != NULL) {
+        take_str(in, "key", key, sizeof(key));
+        take_int(in, "runs", &runs);
+        cJSON_Delete(in);
+    }
+    bool ok = apitest_start(key, runs);
+    memset(key, 0, sizeof(key));
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "ok", ok);
+    return send_json(req, o);
+}
+
+static esp_err_t h_apitest_get(httpd_req_t *req)
+{
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
+    char *txt = NULL;
+    int st = apitest_result(&txt);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "state", st);
+    if (txt != NULL) {
+        cJSON *r = cJSON_Parse(txt);
+        free(txt);
+        if (r != NULL) {
+            cJSON_AddItemToObject(o, "result", r);
+        }
+    }
+    return send_json(req, o);
+}
+
 static void register_uri(const char *uri, httpd_method_t m,
                          esp_err_t (*fn)(httpd_req_t *))
 {
@@ -853,7 +893,7 @@ void portal_init(const portal_callbacks_t *cb)
 
     httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
     hc.stack_size = 6144;
-    hc.max_uri_handlers = 12;
+    hc.max_uri_handlers = 14;
     hc.lru_purge_enable = true;
     if (httpd_start(&s_httpd, &hc) != ESP_OK) {
         ESP_LOGE(TAG, "http server failed to start");
@@ -871,6 +911,8 @@ void portal_init(const portal_callbacks_t *cb)
     register_uri("/api/scanner", HTTP_POST, h_scanner_post);
     register_uri("/api/update", HTTP_POST, h_update);
     register_uri("/api/reset", HTTP_POST, h_reset);
+    register_uri("/api/apitest", HTTP_POST, h_apitest_post);
+    register_uri("/api/apitest", HTTP_GET, h_apitest_get);
     httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, h_redirect);
     ESP_LOGI(TAG, "setup page served on port 80%s",
              devcfg()->ui_pass[0] ? " (password protected)" : "");

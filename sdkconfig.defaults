@@ -123,3 +123,12 @@ CONFIG_UPLINK_CONNECT_TIMEOUT_S=30
 # Ordinary WS2812B parts are GRB -- the S3's onboard pixel was the odd one.
 CONFIG_SCANBRIDGE_LED_GPIO=10
 CONFIG_SCANBRIDGE_LED_ORDER_GRB=y
+
+# TLS for the Filametrics connection test (and later the optional API mode).
+# The full certificate bundle is used for now; a smaller one is a decision for
+# when the real memory and flash numbers are in. Dynamic buffers hand the
+# 2 x 16 KB record buffers back when a connection ends.
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+CONFIG_MBEDTLS_DYNAMIC_FREE_CONFIG_DATA=y
+CONFIG_MBEDTLS_DYNAMIC_FREE_CA_CERT=y

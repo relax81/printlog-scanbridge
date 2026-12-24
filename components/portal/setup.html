@@ -86,6 +86,11 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
   <button class="s" onclick="fb(this,()=>t('led','red'),'ok')" data-i="Red"></button>
   <button class="s" onclick="fb(this,()=>t('led','green'),'ok')" data-i="Green"></button>
   <button class="s" onclick="fb(this,()=>t('led','blue'),'ok')" data-i="Blue"></button></div></div>
+ <div class="card"><h3 data-i="Filametrics connection test"></h3>
+  <div class="mut" data-i="Measures what a direct connection to the Filametrics API would cost this bridge: memory, time for the secure connection, answer time. It only reads (usage), changes nothing and stores nothing. The key is optional and not saved. Run it with the scanner connected and MQTT up, then send the result to whoever is planning the feature."></div>
+  <label data-i="API key (optional, not saved)"></label><input id="apik" type="password" autocomplete="off" autocapitalize="off" placeholder="ak_...">
+  <div class="tryrow"><button class="s" id="apib" onclick="runApi()" data-i="Run test"></button></div>
+  <pre id="apio" class="mut" style="white-space:pre-wrap;word-break:break-all"></pre></div>
  </div>
 </div></section>
 
@@ -154,6 +159,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
 <script>
 const $=i=>document.getElementById(i);
 const D={de:{
+"Filametrics connection test": "Filametrics-Verbindungstest", "Measures what a direct connection to the Filametrics API would cost this bridge: memory, time for the secure connection, answer time. It only reads (usage), changes nothing and stores nothing. The key is optional and not saved. Run it with the scanner connected and MQTT up, then send the result to whoever is planning the feature.": "Misst, was eine direkte Verbindung zur Filametrics-API die Bridge kosten würde: Speicher, Zeit für die gesicherte Verbindung, Antwortzeit. Es wird nur gelesen (Nutzung), nichts geändert und nichts gespeichert. Der Schlüssel ist optional und wird nicht gespeichert. Mit verbundenem Scanner und laufendem MQTT starten und das Ergebnis weitergeben.", "API key (optional, not saved)": "API-Schlüssel (optional, wird nicht gespeichert)", "Run test": "Test starten", "Test running...": "Test läuft...", "Test could not start.": "Test konnte nicht starten.",
 "LEDs on it (strip)":"LEDs daran (Streifen)","All LEDs of a strip show the same as the status LED. Each can draw up to 60 mA at full white: a long strip needs its own 5 V supply, and the USB port of a PC only carries a few LEDs at moderate brightness (use the brightness slider).":"Alle LEDs eines Streifens zeigen dasselbe wie die Status-LED. Jede kann bei vollem Weiß bis zu 60 mA ziehen: Ein langer Streifen braucht ein eigenes 5-V-Netzteil, der USB-Port eines PCs trägt nur wenige LEDs bei mäßiger Helligkeit (Helligkeitsregler nutzen).",
 "Signal":"Signal","last value":"Letzter Wert",
 "available":"verfügbar","What's new":"Was ist neu",
@@ -401,6 +407,10 @@ async function doUpd(){
  }catch(e){pr.textContent=tr('Update failed')+': '+(e&&e.message||e);}
  UP.busy=false;$('updgo').disabled=false;
 }
+async function runApi(){const b=$('apib'),o=$('apio');b.disabled=true;o.textContent=tr('Test running...');
+ try{const r=await post('/api/apitest',{key:$('apik').value.trim(),runs:2});$('apik').value='';if(!r.ok){o.textContent=tr('Test could not start.');b.disabled=false;return;}
+ for(let i=0;i<60;i++){await new Promise(z=>setTimeout(z,1500));const g=await j('/api/apitest');if(g.state==2){o.textContent=JSON.stringify(g.result,null,1);break;}}
+ }catch(e){o.textContent=String(e);}b.disabled=false;}
 function beepNow(){t('beep',null,'now');}
 async function t(what,color,ev){try{const body={what,color,freq:+$('bfreq').value,vol:+$('bvol').value,max:+$('bmax').value,rtttl:$('rtttl').value};
  if(what=='beep'){body.sound=ev===-1?-1:ev===10?10:ev==='now'?(+$('s2').value||1):+$('s'+ev).value;if(body.sound==0&&ev!==-1)return true;}
