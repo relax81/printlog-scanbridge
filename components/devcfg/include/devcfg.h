@@ -22,7 +22,8 @@ typedef struct {
     char mqtt_pass[65];
     int  led_gpio;       /* status WS2812 (onboard or external) */
     bool led_rgb;        /* colour order: false = GRB, true = RGB */
-    int  led2_gpio;      /* optional second WS2812B, mirrors the first */
+    int  led2_gpio;      /* optional second WS2812B (or strip), mirrors the first */
+    int  led2_count;     /* pixels on it, 1..60 */
     int  buzzer_gpio;
     int  lamp_gpio;      /* plain WiFi lamp LED */
     bool lamp_active_low;

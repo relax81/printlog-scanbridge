@@ -284,6 +284,7 @@ static esp_err_t h_get_config(httpd_req_t *req)
     cJSON_AddNumberToObject(o, "led", c->led_gpio);
     cJSON_AddBoolToObject(o, "rgb", c->led_rgb);
     cJSON_AddNumberToObject(o, "led2", c->led2_gpio);
+    cJSON_AddNumberToObject(o, "led2_count", c->led2_count);
     {
         char idc[24], def[48];
         own_id(idc, sizeof(idc));
@@ -516,6 +517,7 @@ static esp_err_t h_post_config(httpd_req_t *req)
     take_str(in, "mqtt_pass", c.mqtt_pass, sizeof(c.mqtt_pass));
     take_int(in, "led", &c.led_gpio);
     take_int(in, "led2", &c.led2_gpio);
+    take_int(in, "led2_count", &c.led2_count);
     take_int(in, "led_mode", &c.led_mode);
     take_int(in, "led_bright", &c.led_bright);
     take_int(in, "buzzer", &c.buzzer_gpio);

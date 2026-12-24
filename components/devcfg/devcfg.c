@@ -24,6 +24,7 @@ void devcfg_defaults(devcfg_t *c)
     c->led_rgb = true;
 #endif
     c->led2_gpio = -1;
+    c->led2_count = 1;
     c->buzzer_on = true;
     /* ready: happy, scanner: off, error: triple, undelivered: triple,
      * net lost: sad, net back: off */
@@ -118,6 +119,8 @@ void devcfg_load(void)
     }
     v = s_cfg.buzzer_on; get_int(h, "bon", &v); s_cfg.buzzer_on = v != 0;
     get_int(h, "led2", &s_cfg.led2_gpio);
+    get_int(h, "led2n", &s_cfg.led2_count);
+    if (s_cfg.led2_count < 1 || s_cfg.led2_count > 60) s_cfg.led2_count = 1;
     get_int(h, "ledm", &s_cfg.led_mode);
     get_int(h, "ledb", &s_cfg.led_bright);
     if (s_cfg.led_mode < 0 || s_cfg.led_mode > 2) s_cfg.led_mode = 1;
@@ -174,6 +177,9 @@ bool devcfg_save(const devcfg_t *c)
             return false;
         }
     }
+    if (c->led2_count < 1 || c->led2_count > 60) {
+        return false;
+    }
     if (c->buzzer_max < 5 || c->buzzer_max > 50 || strlen(c->rtttl) > 100) {
         return false;
     }
@@ -220,6 +226,7 @@ bool devcfg_save(const devcfg_t *c)
         nvs_set_i32(h, "bvp", c->buzzer_vol) == ESP_OK &&
         nvs_set_i32(h, "bon", c->buzzer_on) == ESP_OK &&
         nvs_set_i32(h, "led2", c->led2_gpio) == ESP_OK &&
+        nvs_set_i32(h, "led2n", c->led2_count) == ESP_OK &&
         nvs_set_i32(h, "ledm", c->led_mode) == ESP_OK &&
         nvs_set_i32(h, "ledb", c->led_bright) == ESP_OK &&
         nvs_set_i32(h, "buzzer", c->buzzer_gpio) == ESP_OK &&

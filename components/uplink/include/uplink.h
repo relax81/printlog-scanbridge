@@ -35,6 +35,8 @@ typedef struct {
     uint8_t  r, g, b;      /* already scaled by brightness */
     uint8_t  blink;        /* on/off pulses before settling; 0 = none */
     uint32_t sustain_ms;   /* hold after blinking; 0 = until the next scan */
+    bool     pulse;        /* blink continuously; sustain_ms is then the duration */
+    uint16_t period_ms;    /* one full on/off cycle of a pulse, 200..5000; 0 = default */
 } uplink_feedback_t;
 
 /*

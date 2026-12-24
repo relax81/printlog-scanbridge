@@ -2,6 +2,12 @@
 
 Newest first. The number in `VERSION` is the firmware version: new features raise the middle number, fixes the last one. Every change to the firmware raises it (CI checks this); documentation-only changes do not. The setup page shows the entries newer than the running version when an update is available.
 
+## 1.2.0 - 2026-12-24
+
+- An external WS2812B strip can have up to 60 LEDs (setting on the page); all show the same as the status LED.
+- Verdicts can blink continuously: `"pulse":true` with `sustain` as the duration (0 = until the next scan) and an optional `period`. Existing verdicts behave as before.
+- New documentation for driving the LED and the buzzer over MQTT.
+
 ## 1.1.1 - 2026-12-24
 
 - The sound settings are a collapsible section.

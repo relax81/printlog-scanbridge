@@ -533,6 +533,17 @@ static void parse_feedback(const cJSON *root, uplink_feedback_t *fb)
     const cJSON *bl = cJSON_GetObjectItemCaseSensitive(root, "blink");
     fb->blink = cJSON_IsNumber(bl) ? clamp_u8(bl->valuedouble, FB_MAX_BLINK) : 0;
 
+    /* "pulse": true blinks continuously; "sustain" is then how long (0 = until
+     * the next scan) and "period" the length of one on/off cycle in ms. */
+    const cJSON *pu = cJSON_GetObjectItemCaseSensitive(root, "pulse");
+    fb->pulse = cJSON_IsTrue(pu);
+    const cJSON *pe = cJSON_GetObjectItemCaseSensitive(root, "period");
+    fb->period_ms = 0;
+    if (cJSON_IsNumber(pe)) {
+        fb->period_ms = (uint16_t)(pe->valuedouble < 200 ? 200 :
+                        pe->valuedouble > 5000 ? 5000 : pe->valuedouble);
+    }
+
     const cJSON *su = cJSON_GetObjectItemCaseSensitive(root, "sustain");
     fb->sustain_ms = 0;
     if (cJSON_IsNumber(su) && su->valuedouble > 0) {

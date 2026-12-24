@@ -94,7 +94,7 @@ The reply is a rendering instruction, not a judgement:
 ```
 
 Run only one backend at a time: the device shows whichever reply landed last.
-Health topic, verdict rules, beeps and copy-paste examples for LED colour and sounds: [docs/mqtt.md](docs/mqtt.md#copy-paste-examples).
+Health topic and verdict rules: [docs/mqtt.md](docs/mqtt.md). **LED colour, blinking, brightness and sounds with copy-paste examples: [docs/mqtt-led-sound.md](docs/mqtt-led-sound.md).**
 
 ## Documentation
 
@@ -104,6 +104,7 @@ Health topic, verdict rules, beeps and copy-paste examples for LED colour and so
 | [docs/hardware.md](docs/hardware.md) | boards, pins, wiring, status LED colours, scanner BLE mode |
 | [docs/development.md](docs/development.md) | building, OTA updates, the watch and verdict tools |
 | [docs/mqtt.md](docs/mqtt.md) | health topic, the verdict as an LED command, beeps |
+| [docs/mqtt-led-sound.md](docs/mqtt-led-sound.md) | drive the LED and the buzzer over MQTT: colours, blinking, sounds, melodies |
 | [docs/scanner.md](docs/scanner.md) | the scanners' protocols, settings over BLE, quirks (useful with any rebrand) |
 | [docs/led.md](docs/led.md) | the status pixel and the WiFi lamp |
 | [docs/updates.md](docs/updates.md) | why a bad update undoes itself |
