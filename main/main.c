@@ -430,9 +430,11 @@ static int64_t s_scanner_snd_us;
 static bool s_netlost_played;
 static int s_down_ticks;
 
-/* Mode 1 ("only when needed"): the LED is dark at rest. A real problem, WiFi
- * or broker gone or an update running, is a short amber blink every few
- * seconds. A sleeping scanner is not a problem. */
+/* Mode 1 ("only when needed"): dark while the scanner sleeps, dim blue while
+ * it is connected. A real problem, WiFi or broker gone, is a short RED blink
+ * every few seconds (an update running: amber), on top of whatever the LED
+ * shows. It is deliberately not the held red of an error answer, which is
+ * solid. A sleeping scanner is not a problem. */
 static void led_problem_tick(void *arg)
 {
     (void)arg;
@@ -449,7 +451,11 @@ static void led_problem_tick(void *arg)
         }
     }
     if (devcfg()->led_mode == 1 && !s_latched && (!s_uplink_up || s_updating)) {
-        led_flash_us(70, 30, 0, 150 * 1000);
+        if (!s_uplink_up) {
+            led_flash_us(90, 0, 0, 250 * 1000);        /* red: cannot answer */
+        } else {
+            led_flash_us(70, 30, 0, 150 * 1000);       /* amber: updating */
+        }
     }
 }
 
@@ -457,6 +463,16 @@ static void refresh_ready_led(void)
 {
     if (s_latched) {
         return;   /* a held verdict outranks readiness */
+    }
+    if (devcfg()->led_mode == 1) {
+        /* Dim blue while the scanner is connected, dark when it sleeps. Any
+         * problem is the red blink above. */
+        if (s_scanner_up && s_uplink_up && !s_ready_played) {
+            s_ready_played = true;
+            buzzer_event(BEV_READY);
+        }
+        led_base(0, 0, s_scanner_up ? 30 : 0);
+        return;
     }
     if ((s_scanner_up || s_scanner_seen) && s_uplink_up && !s_updating) {
         if (!s_ready_played) {
