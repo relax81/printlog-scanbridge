@@ -25,7 +25,7 @@ static const char *TAG = "fmclient";
 #define NS           "sb_fm"
 #define Q_MAX        8
 #define STACK_BYTES  12288
-#define GET_CAP      6144       /* a spool answer; the roll's id comes early */
+#define GET_CAP      12288      /* a spool answer (the roll's id comes early) or a printer with its rolls */
 #define PATCH_CAP    3072
 
 typedef struct {
@@ -352,6 +352,105 @@ static bool precheck(fmc_result_t *r)
     return true;
 }
 
+/* A printer has a fixed number of slots. Counts the objects of the "filaments"
+ * array of a printer answer, and says whether `roll` is already one of them. */
+static int printer_load(const char *body, const char *roll, bool *has_roll)
+{
+    const char *a = strstr(body, "\"filaments\"");
+    *has_roll = false;
+    if (a == NULL) {
+        return -1;
+    }
+    a = strchr(a, '[');
+    if (a == NULL) {
+        return -1;
+    }
+    int depth = 0, n = 0;
+    bool in_str = false;
+    for (const char *q = a; *q != 0; q++) {
+        char c = *q;
+        if (in_str) {
+            if (c == '\\' && q[1] != 0) q++;
+            else if (c == '"') in_str = false;
+            continue;
+        }
+        if (c == '"') {
+            in_str = true;
+            if (depth == 2 && strncmp(q + 1, roll, strlen(roll)) == 0) {
+                *has_roll = true;
+            }
+        } else if (c == '[' || c == '{') {
+            if (c == '{' && depth == 1) n++;
+            depth++;
+        } else if (c == ']' || c == '}') {
+            depth--;
+            if (depth == 0) {
+                return n;               /* closed: the count is complete */
+            }
+        }
+    }
+    return -1;                          /* cut off: do not trust it */
+}
+
+/* Refuses a move into a printer whose slots are all taken: that is nearly
+ * always a mistake somewhere, and Filametrics would simply accept it. Anything
+ * unclear (no slot count, an answer that does not parse, a failed call) lets the
+ * move through. Returns true when the move must not happen. */
+static bool printer_full(const char *place, const char *roll, char *resp, fmc_result_t *r)
+{
+    http_t h;
+    char path[72];
+    snprintf(path, sizeof(path), "/api/locations/%s", place);
+    http_do("GET", path, NULL, resp, GET_CAP, &h);
+    if (h.status != 200) {
+        return false;
+    }
+    const char *b = strstr(resp, "\r\n\r\n");
+    const char *pr = b ? strstr(b, "\"printer\"") : NULL;
+    if (pr == NULL) {
+        return false;
+    }
+    const char *q = pr + strlen("\"printer\"");
+    while (*q == ' ' || *q == ':') q++;
+    if (*q != '{') {
+        return false;                   /* null: an ordinary storage location */
+    }
+    const char *sl = strstr(q, "\"slots\"");
+    int slots = 0;
+    if (sl != NULL) {
+        sl += strlen("\"slots\"");
+        while (*sl == ' ' || *sl == ':') sl++;
+        slots = atoi(sl);
+    }
+    char pid[FM_ID_LEN] = "";
+    char name[sizeof(r->place)] = "";
+    json_str(b, "name", name, sizeof(name));
+    /* the printer's own id is the last "id" of the printer object */
+    const char *e = strstr(q, "\"location_id\"");
+    if (e != NULL) {
+        json_str(e, "id", pid, sizeof(pid));
+    }
+    if (slots <= 0 || !is_uuid(pid)) {
+        return false;                   /* no slot count entered: do not block */
+    }
+    snprintf(path, sizeof(path), "/api/printers/%s", pid);
+    http_do("GET", path, NULL, resp, GET_CAP, &h);
+    if (h.status != 200) {
+        return false;
+    }
+    b = strstr(resp, "\r\n\r\n");
+    bool has = false;
+    int n = b ? printer_load(b, roll, &has) : -1;
+    if (n < 0 || has || n < slots) {
+        return false;
+    }
+    set_reason(r, "full");
+    r->refused = true;
+    strlcpy(r->place, name, sizeof(r->place));
+    snprintf(r->detail, sizeof(r->detail), "printer full: %d of %d slots taken", n, slots);
+    return true;
+}
+
 static void process(const job_t *j, fmc_result_t *r, int *retry_after_s)
 {
     memset(r, 0, sizeof(*r));
@@ -399,6 +498,11 @@ static void process(const job_t *j, fmc_result_t *r, int *retry_after_s)
             free(resp);
             return;
         }
+    }
+
+    if (printer_full(j->place, roll, resp, r)) {
+        free(resp);
+        return;
     }
 
     if (!devcfg()->fm_live) {
