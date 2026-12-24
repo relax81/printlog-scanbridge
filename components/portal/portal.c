@@ -815,14 +815,23 @@ static esp_err_t h_apitest_post(httpd_req_t *req)
         return ESP_OK;
     }
     char key[160] = "";
+    char host[64] = "";
     int runs = 2;
     cJSON *in = read_body(req);
     if (in != NULL) {
         take_str(in, "key", key, sizeof(key));
+        take_str(in, "host", host, sizeof(host));
+        for (char *c = host; *c != 0; c++) {
+            if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
+                  (*c >= '0' && *c <= '9') || *c == '.' || *c == '-')) {
+                host[0] = 0;
+                break;
+            }
+        }
         take_int(in, "runs", &runs);
         cJSON_Delete(in);
     }
-    bool ok = apitest_start(key, runs);
+    bool ok = apitest_start(key, host, runs);
     memset(key, 0, sizeof(key));
     cJSON *o = cJSON_CreateObject();
     cJSON_AddBoolToObject(o, "ok", ok);

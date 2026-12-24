@@ -89,6 +89,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
  <div class="card"><h3 data-i="Filametrics connection test"></h3>
   <div class="mut" data-i="Measures what a direct connection to the Filametrics API would cost this bridge: memory, time for the secure connection, answer time. It only reads (usage), changes nothing and stores nothing. The key is optional and not saved. Run it with the scanner connected and MQTT up, then send the result to whoever is planning the feature."></div>
   <label data-i="API key (optional, not saved)"></label><input id="apik" type="password" autocomplete="off" autocapitalize="off" placeholder="ak_...">
+  <label data-i="Test host (empty = api.myfilametrics.com)"></label><input id="apih" autocapitalize="off" autocomplete="off" placeholder="api.github.com">
   <div class="tryrow"><button class="s" id="apib" onclick="runApi()" data-i="Run test"></button></div>
   <pre id="apio" class="mut" style="white-space:pre-wrap;word-break:break-all"></pre></div>
  </div>
@@ -408,7 +409,7 @@ async function doUpd(){
  UP.busy=false;$('updgo').disabled=false;
 }
 async function runApi(){const b=$('apib'),o=$('apio');b.disabled=true;o.textContent=tr('Test running...');
- try{const r=await post('/api/apitest',{key:$('apik').value.trim(),runs:2});$('apik').value='';if(!r.ok){o.textContent=tr('Test could not start.');b.disabled=false;return;}
+ try{const r=await post('/api/apitest',{key:$('apik').value.trim(),host:$('apih').value.trim(),runs:2});$('apik').value='';if(!r.ok){o.textContent=tr('Test could not start.');b.disabled=false;return;}
  for(let i=0;i<60;i++){await new Promise(z=>setTimeout(z,1500));const g=await j('/api/apitest');if(g.state==2){o.textContent=JSON.stringify(g.result,null,1);break;}}
  }catch(e){o.textContent=String(e);}b.disabled=false;}
 function beepNow(){t('beep',null,'now');}
