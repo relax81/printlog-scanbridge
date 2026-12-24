@@ -2,12 +2,16 @@
 
 Newest first. The number in `VERSION` is the firmware version: new features raise the middle number, fixes the last one. Every change to the firmware raises it (CI checks this); documentation-only changes do not. The setup page shows the entries newer than the running version when an update is available.
 
-## 1.5.1 - 2026-12-24
+## 1.5.2 - 2026-12-24
 
 - Filametrics mode: the API key is only kept (and used) while the setup page has a password. Saving a key without one is refused with a hint; removing the password needs the key removed first.
 - After a wrong scan the violet "waiting for the place" light comes back for the time that is left.
 - The Overview card and the Connection tab say clearly when bookings are stopped (key refused, free plan, or password missing).
 - MQTT mode: the optional `reason` of a verdict is shown in the log next to "answer: rejected".
+
+## 1.5.1 - 2026-12-24
+
+- Codes tab: new group "Typing speed (dongle on a PC)" with the receiver levels (fast, medium, slow), the matching scanner levels and a code to read the current setting. Only for the 2.4 GHz dongle.
 
 ## 1.5.0 - 2026-12-24
 
