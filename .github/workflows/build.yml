@@ -15,6 +15,12 @@ jobs:
         target: [esp32s3, esp32c5]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The running version is the last commit that changed the firmware, so a
+      # documentation-only commit does not look like a new version on the page.
+      - name: Firmware revision
+        run: git log -1 --format=%h -- main components CMakeLists.txt partitions.csv 'sdkconfig.defaults*' > version.txt
       - name: Build (ESP-IDF 6.0.2, ${{ matrix.target }})
         uses: espressif/esp-idf-ci-action@v1
         with:
@@ -53,6 +59,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           pattern: firmware-*
@@ -65,12 +73,13 @@ jobs:
           cp -r firmware/esp32s3 firmware/esp32c5 public/firmware/
           cp firmware/esp32s3-ota.bin firmware/esp32c5-ota.bin public/firmware/
           VERSION="$(git rev-parse --short HEAD)"
-          python3 - "$VERSION" <<'PY'
+          FW="$(git log -1 --format=%h -- main components CMakeLists.txt partitions.csv 'sdkconfig.defaults*')"
+          python3 - "$VERSION" "$FW" <<'PY'
           import json, sys
           chips = {"ESP32-S3": "esp32s3", "ESP32-C5": "esp32c5"}
           builds = [{"chipFamily": c, "parts": json.load(open(f"firmware/{t}-parts.json"))}
                     for c, t in chips.items()]
-          json.dump({"name": "printlog scan-bridge", "version": sys.argv[1],
+          json.dump({"name": "printlog scan-bridge", "version": sys.argv[1], "fw": sys.argv[2],
                      "new_install_prompt_erase": True, "builds": builds},
                     open("public/manifest.json", "w"), indent=1)
           PY

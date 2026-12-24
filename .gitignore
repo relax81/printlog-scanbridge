@@ -5,3 +5,6 @@ managed_components/
 dependencies.lock
 sdkconfig.defaults.local
 *.log
+
+# written by CI: last commit that changed the firmware
+version.txt
