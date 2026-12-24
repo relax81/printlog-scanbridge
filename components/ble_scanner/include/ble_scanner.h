@@ -83,3 +83,8 @@ bool ble_scanner_setting(int idx, const char **name, char *value, size_t len, in
  * nothing has been received yet or the profile does not ask. `mv` is the
  * cell voltage in millivolts, `pct` the scanner's own percentage. */
 bool ble_scanner_battery(int *pct, int *mv);
+
+/* Signal strength of the Bluetooth link in dBm (about -40 close, -90 weak).
+ * Measured every few seconds while connected; the last value is kept while
+ * the scanner sleeps. False until the first sample. */
+bool ble_scanner_rssi(int *dbm);

@@ -58,6 +58,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
  <div class="card"><h3><span class="dot" id="sd"></span><span data-i="Scanner"></span></h3>
   <div class="big" id="ss"></div><div class="mut" id="ssub"></div>
   <div id="bat"><div class="bar"><i id="bati"></i></div><div class="mut" id="batt"></div></div>
+  <div class="kv"><span data-i="Signal"></span><span id="srs">-</span></div>
   <div class="kv"><span data-i="Scans since start"></span><span id="sc">-</span></div></div>
  <div class="card"><h3><span class="dot" id="wd"></span>WiFi</h3>
   <div class="big" id="ws"></div><div class="mut"><span class="bars" id="wbars"><i style="height:30%"></i><i style="height:55%"></i><i style="height:78%"></i><i style="height:100%"></i></span> <span id="wq"></span></div>
@@ -149,6 +150,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
 <script>
 const $=i=>document.getElementById(i);
 const D={de:{
+"Signal":"Signal","last value":"Letzter Wert",
 "available":"verfügbar","What's new":"Was ist neu",
 "Saved. The bridge restarts now...":"Gespeichert. Die Bridge startet neu...","Restarted. Settings are active.":"Neu gestartet. Die Einstellungen sind aktiv.","The bridge does not answer yet.":"Die Bridge antwortet noch nicht.",
 "Update":"Update","Update now":"Jetzt aktualisieren","checking...":"prüfe...","up to date":"aktuell","new version":"neue Version","cannot check (no internet?)":"Prüfung nicht möglich (kein Internet?)","Install the new firmware now? The bridge restarts and is offline for about a minute. Your settings are kept.":"Neue Firmware jetzt installieren? Die Bridge startet neu und ist etwa eine Minute offline. Deine Einstellungen bleiben erhalten.","downloading...":"lade herunter...","download failed":"Download fehlgeschlagen","sending to the bridge...":"sende an die Bridge...","The bridge refused it":"Die Bridge hat es abgelehnt","Installed. The bridge restarts, this page reloads when it is back.":"Installiert. Die Bridge startet neu, diese Seite lädt neu, sobald sie wieder da ist.","No answer yet. If the bridge does not come back, it returns to the old version by itself.":"Noch keine Antwort. Kommt die Bridge nicht zurück, geht sie von selbst zur alten Version zurück.","Update failed":"Update fehlgeschlagen",
@@ -310,6 +312,7 @@ function render(s){
  $('bat').classList.toggle('hide',c.battery<0);
  if(c.battery>=0){$('bati').style.width=c.battery+'%';$('bati').style.background=c.battery<20?'var(--bad)':c.battery<40?'var(--warn)':'var(--ok)';$('batt').textContent=tr('battery')+' '+c.battery+' %'+(c.state==1?'':' ('+tr('last known')+')');}
  $('sc').textContent=c.scans;
+ if(c.rssi<0){const q=c.rssi>-60?'Excellent':c.rssi>-70?'Good':c.rssi>-80?'Fair':'Weak';$('srs').textContent=(c.state==1?'':tr('last value')+' ')+tr(q)+' ('+c.rssi+' dBm)';}else $('srs').textContent='-';
  const w=s.wifi;
  if(w.up){setdot('wd','ok');$('ws').textContent=w.ssid;$('wip').textContent=w.ip;
   const q=w.rssi>-55?'Excellent':w.rssi>-67?'Good':w.rssi>-75?'Fair':'Weak';

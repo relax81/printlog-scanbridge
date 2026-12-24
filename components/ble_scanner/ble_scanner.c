@@ -142,6 +142,31 @@ static volatile uint8_t s_cmd_state[CMD_SLOTS];   /* 0 nothing, 1 waiting, 2 sen
 static char             s_cmd_val[CMD_SLOTS][4];
 static esp_timer_handle_t s_cmd_timer;
 
+/* Signal strength of the link, sampled every few seconds while connected on
+ * the esp_timer task (never on the NimBLE host task, never from the page's
+ * HTTP handler). The last value stays after the scanner falls asleep. */
+static esp_timer_handle_t s_rssi_timer;
+static volatile int s_rssi;    /* dBm, 0 = no sample yet */
+
+static void rssi_sample(void *arg)
+{
+    (void)arg;
+    int8_t r = 0;
+    if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE &&
+        ble_gap_conn_rssi(s_conn_handle, &r) == 0 && r < 0) {
+        s_rssi = r;
+    }
+}
+
+bool ble_scanner_rssi(int *dbm)
+{
+    if (s_rssi == 0) {
+        return false;
+    }
+    *dbm = s_rssi;
+    return true;
+}
+
 static void cmd_flush(void *arg)
 {
     (void)arg;
@@ -984,6 +1009,11 @@ void ble_scanner_start(const ble_scanner_callbacks_t *cb)
         .callback = cmd_flush, .name = "ble_cmd",
     };
     ESP_ERROR_CHECK(esp_timer_create(&cargs, &s_cmd_timer));
+    const esp_timer_create_args_t rargs = {
+        .callback = rssi_sample, .name = "ble_rssi",
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&rargs, &s_rssi_timer));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(s_rssi_timer, 5 * 1000 * 1000));
 
     ESP_LOGI(TAG, "build: NIMBLE_BLE_SM=%d SM_LEGACY=%d SM_SC=%d",
              NIMBLE_BLE_SM, MYNEWT_VAL(BLE_SM_LEGACY), MYNEWT_VAL(BLE_SM_SC));
@@ -1083,8 +1113,8 @@ void ble_scanner_status(char *out, size_t len)
     struct ble_gap_conn_desc d;
     if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE &&
         ble_gap_conn_find(s_conn_handle, &d) == 0) {
-        int n = snprintf(out, len, "ble=up itvl=%.2fms scans=%" PRIu32,
-                         d.conn_itvl * 1.25, s_scan_count);
+        int n = snprintf(out, len, "ble=up itvl=%.2fms rssi=%d scans=%" PRIu32,
+                         d.conn_itvl * 1.25, s_rssi, s_scan_count);
 #if CONFIG_BLE_SCANNER_BATTERY
         if (s_bat_pct >= 0 && n > 0 && (size_t)n < len) {
             n += snprintf(out + n, len - n, " bat=%d%%", s_bat_pct);
