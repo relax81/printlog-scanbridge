@@ -29,7 +29,7 @@ typedef struct {
     bool buzzer_on;          /* false = silent, whatever asks for a beep */
     int  buzzer_pattern;     /* 0 short, 1 double, 2 triple, 3 falling */
     int  buzzer_freq;        /* Hz, 200..8000 */
-    int  buzzer_vol;         /* 0 low, 1 medium, 2 loud (PWM duty) */
+    int  buzzer_vol;         /* 1..100, squared into the PWM duty (100 = 50 %) */
     bool buzzer_undelivered; /* also beep when a scan cannot be delivered */
     int  led_mode;       /* 0 always on, 1 only when needed (default), 2 off */
     int  led_bright;     /* status LED brightness, 5..100 percent */

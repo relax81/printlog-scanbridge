@@ -683,12 +683,12 @@ static esp_err_t h_test(httpd_req_t *req)
         const cJSON *col = cJSON_GetObjectItemCaseSensitive(in, "color");
         if (cJSON_IsString(w) && strcmp(w->valuestring, "beep") == 0 &&
             s_cb.test_beep) {
-            int pat = 2, freq = 1000, vol = 2;
+            int pat = 2, freq = 1000, vol = 100;
             take_int(in, "pattern", &pat);
             take_int(in, "freq", &freq);
             take_int(in, "vol", &vol);
             if (pat >= 0 && pat <= 3 && freq >= 200 && freq <= 8000 &&
-                vol >= 0 && vol <= 2) {
+                vol >= 1 && vol <= 100) {
                 s_cb.test_beep(pat, freq, vol);
             }
         } else if (cJSON_IsString(w) && strcmp(w->valuestring, "led") == 0 &&
