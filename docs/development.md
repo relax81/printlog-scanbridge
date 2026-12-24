@@ -93,3 +93,12 @@ Response Topic and Correlation Data the device nominated.
 
 The rejection rule is deliberately trivial. The point is the timing and the
 round trip, not the business logic.
+
+## Versions
+
+`VERSION` holds the firmware version (`1.0.0`). Any change to the firmware
+(`main/`, `components/`, `CMakeLists.txt`, `partitions.csv`, `sdkconfig.defaults*`)
+raises it and adds an entry at the top of `CHANGELOG.md`; CI fails otherwise.
+New features raise the middle number, fixes the last one. On master, CI builds
+the web flasher with the number, writes it and the change list into
+`manifest.json`, and creates the GitHub release `vX.Y.Z` once.

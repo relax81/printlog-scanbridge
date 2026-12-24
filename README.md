@@ -30,7 +30,7 @@ one-liner, an inventory or a checkout desk work the same way.
   pins, LED and buzzer are set on the board's own page, never in code.
 - **Live status page**: scanner (with battery), WiFi, broker, a log of scans;
   English and German, light and dark.
-- **Update from the page**: one button installs the newest build over WiFi, settings stay.
+- **Update from the page**: one button installs the newest version over WiFi, settings stay. Versions: [CHANGELOG.md](CHANGELOG.md).
 - **Feedback at the scanner**: status LED and an optional piezo buzzer with melodies per event.
 - **Scanner settings from the page**: beep volume and pitch, vibration, sleep
   time, plus the NETUM C750's setting barcodes to scan from the screen

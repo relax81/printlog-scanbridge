@@ -70,7 +70,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
   <div class="kv"><span data-i="Free memory"></span><span id="hp">-</span></div>
   <div class="kv"><span data-i="Firmware"></span><span id="fw">-</span></div>
   <div class="kv"><span data-i="Update"></span><span id="upd">-</span></div>
-  <div class="hide" id="updb" style="margin:.4rem 0"><button class="s" id="updgo" onclick="doUpd()" data-i="Update now"></button> <small id="updp"></small></div>
+  <div class="hide" id="updb" style="margin:.4rem 0"><div id="updn"></div><button class="s" id="updgo" onclick="doUpd()" data-i="Update now"></button> <small id="updp"></small></div>
   <div class="kv"><span data-i="Setup hotspot"></span><span id="hs">-</span></div>
   <div class="kv"><span data-i="Project and updates"></span><a style="color:var(--acc)" href="https://github.com/relax81/printlog-scanbridge" target="_blank" rel="noopener">GitHub &#8599;</a></div></div>
  <div class="stack span2">
@@ -149,6 +149,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
 <script>
 const $=i=>document.getElementById(i);
 const D={de:{
+"available":"verfügbar","What's new":"Was ist neu",
 "Saved. The bridge restarts now...":"Gespeichert. Die Bridge startet neu...","Restarted. Settings are active.":"Neu gestartet. Die Einstellungen sind aktiv.","The bridge does not answer yet.":"Die Bridge antwortet noch nicht.",
 "Update":"Update","Update now":"Jetzt aktualisieren","checking...":"prüfe...","up to date":"aktuell","new version":"neue Version","cannot check (no internet?)":"Prüfung nicht möglich (kein Internet?)","Install the new firmware now? The bridge restarts and is offline for about a minute. Your settings are kept.":"Neue Firmware jetzt installieren? Die Bridge startet neu und ist etwa eine Minute offline. Deine Einstellungen bleiben erhalten.","downloading...":"lade herunter...","download failed":"Download fehlgeschlagen","sending to the bridge...":"sende an die Bridge...","The bridge refused it":"Die Bridge hat es abgelehnt","Installed. The bridge restarts, this page reloads when it is back.":"Installiert. Die Bridge startet neu, diese Seite lädt neu, sobald sie wieder da ist.","No answer yet. If the bridge does not come back, it returns to the old version by itself.":"Noch keine Antwort. Kommt die Bridge nicht zurück, geht sie von selbst zur alten Version zurück.","Update failed":"Update fehlgeschlagen",
 "Sounds":"Töne","Pick a sound for each event. A good scan stays silent: the scanner confirms it by itself. Each play button plays right away, without saving.":"Wähle für jedes Ereignis einen Ton. Ein guter Scan bleibt still: das bestätigt der Scanner selbst. Jeder Abspiel-Knopf spielt sofort, ohne zu speichern.","Custom melody (RTTTL)":"Eigene Melodie (RTTTL)","Choose Custom melody in the list above to use it. RTTTL is the old ring-tone text format: name:d=default length,o=octave,b=tempo:notes, for example 8c 8e 8g 2c7. p is a pause.":"Wähle oben „Eigene Melodie“, um sie zu nutzen. RTTTL ist das alte Klingelton-Textformat: Name:d=Standardlänge,o=Oktave,b=Tempo:Noten, zum Beispiel 8c,8e,8g,2c7. p ist eine Pause.","Maximum drive (volume 100)":"Maximale Ansteuerung (Lautstärke 100)","Compare":"Vergleichen","Compare plays six beeps at 8, 12, 16, 25, 33 and 50 %. Pick the loudest one as maximum drive, so that volume 100 really is the loudest this buzzer can do. The pitch slider only applies to the four simple sounds; melodies have their own notes.":"Vergleichen spielt sechs Pieptöne mit 8, 12, 16, 25, 33 und 50 %. Nimm den lautesten als maximale Ansteuerung, dann ist Lautstärke 100 wirklich das Lauteste, was dieser Buzzer kann. Die Tonhöhe gilt nur für die vier einfachen Töne, Melodien haben ihre eigene.","Project and updates":"Projekt und Updates","Off":"Aus","Short":"Kurz","Double":"Doppelt","Triple":"Dreifach","Falling":"Fallend","Happy":"Fröhlich","Sad":"Traurig","Chime":"Glocke","Alarm":"Alarm","Fanfare":"Fanfare","Custom melody":"Eigene Melodie","Bridge ready":"Bridge bereit","Scanner connected":"Scanner verbunden","Error":"Fehler","Scan not delivered":"Scan nicht zugestellt","WiFi or broker lost":"WLAN oder Broker weg","Back online":"Wieder online","Plays once after power-up, when the scanner and the broker are both there.":"Spielt einmal nach dem Einschalten, wenn Scanner und Broker da sind.","Each time the scanner wakes up and connects. Can get annoying.":"Jedes Mal, wenn der Scanner aufwacht und sich verbindet. Kann nerven.","The backend reports an error (for example a rejected scan).":"Das Backend meldet einen Fehler (zum Beispiel ein abgelehnter Scan).","A scan could not be sent (no WiFi or MQTT).":"Ein Scan konnte nicht gesendet werden (kein WLAN oder MQTT).","After about 15 seconds without a broker connection.":"Nach etwa 15 Sekunden ohne Verbindung zum Broker.","The connection is back after it was lost.":"Die Verbindung ist nach einem Ausfall wieder da.",
@@ -301,7 +302,7 @@ function ago(s){return s<5?tr('now'):dur(s)+' '+tr('ago');}
 function setdot(id,c){$(id).className='dot '+c;}
 function render(s){
  if(!UP.v){UP.v=s.version;UP.chip=s.chip;checkUpd();}
- $('info').textContent=s.id+' · '+s.chip+' · '+s.version;
+ $('info').textContent=s.id+' · '+s.chip+' · '+VN(s.version);
  const c=s.scanner;
  if(c.state==1){setdot('sd','ok');$('ss').textContent=tr('connected');$('ssub').textContent='';}
  else if(c.state==2){setdot('sd','off');$('ss').textContent=tr('asleep (normal)');$('ssub').textContent=tr('last seen')+' '+ago(c.seen_s)+'. '+tr('Pull the trigger to wake it. Scans still arrive once it wakes.');}
@@ -320,7 +321,7 @@ function render(s){
  if(!m.configured){setdot('md','warn');$('ms').textContent=tr('not set up');$('mq').textContent='';}
  else if(m.up){setdot('md','ok');$('ms').textContent=tr('connected');$('mq').textContent=m.queued?m.queued+' '+tr('scans waiting'):tr('none waiting');}
  else{setdot('md','bad');$('ms').textContent=tr('not connected');$('mq').textContent=(m.queued?m.queued+' '+tr('scans waiting')+'. ':'')+tr('no connection to the broker');}
- $('up').textContent=dur(s.uptime_s);$('hp').textContent=Math.round(s.heap/1024)+' KB';$('fw').textContent=s.version;$('hs').textContent=s.hotspot?tr('open'):tr('closed');
+ $('up').textContent=dur(s.uptime_s);$('hp').textContent=Math.round(s.heap/1024)+' KB';$('fw').textContent=VN(s.version);$('hs').textContent=s.hotspot?tr('open'):tr('closed');
 }
 function renderLog(l){
  const u=$('log');u.textContent='';$('logempty').classList.toggle('hide',l.length>0);
@@ -352,13 +353,25 @@ const EVH=['Plays once after power-up, when the scanner and the broker are both 
 
 const UP={v:'',chip:'',latest:'',busy:false};
 const PAGES='https://relax81.github.io/printlog-scanbridge/';
+const SV=v=>{const m=/^v?(\d+)\.(\d+)\.(\d+)/.exec(v||'');return m?[+m[1],+m[2],+m[3]]:null;};
+const SCMP=(a,b)=>a[0]-b[0]||a[1]-b[1]||a[2]-b[2];
+const VN=v=>{const m=/^v?(\d+\.\d+\.\d+)(?:\+(\w+))?/.exec(v||'');return m?'v'+m[1]+(m[2]?' ('+m[2]+')':''):v;};
 async function checkUpd(){
  $('upd').textContent=tr('checking...');
- try{const r=await fetch(PAGES+'manifest.json',{cache:'no-store'});const m=await r.json();UP.latest=String(m.fw||m.version||'');
-  const same=UP.latest&&(UP.v.startsWith(UP.latest)||UP.latest.startsWith(UP.v));
-  if(!UP.latest){throw 0;}
-  $('upd').textContent=same?tr('up to date'):tr('new version')+' '+UP.latest;
-  $('updb').classList.toggle('hide',same);
+ try{const r=await fetch(PAGES+'manifest.json',{cache:'no-store'});const m=await r.json();
+  const R=SV(m.version),L=SV(UP.v);UP.latest=String(m.version||'');
+  if(!UP.latest)throw 0;
+  let newer;
+  if(R){newer=!L||SCMP(R,L)>0;}
+  else{const f=String(m.fw||m.version);newer=!(UP.v.includes(f)||f.startsWith(UP.v));UP.latest=f;}
+  $('upd').textContent=newer?(R?'v'+UP.latest+' '+tr('available'):tr('new version')+' '+UP.latest):tr('up to date');
+  const n=$('updn');n.textContent='';
+  if(newer&&Array.isArray(m.changes)){
+   const ch=m.changes.filter(c=>!L||SCMP(SV(c.v),L)>0).slice(0,L?5:1);
+   if(ch.length){const h=document.createElement('div');h.className='mut';h.textContent=tr("What's new");n.appendChild(h);
+    ch.forEach(c=>{const t=document.createElement('b');t.textContent='v'+c.v;n.appendChild(t);const ul=document.createElement('ul');ul.className='mut';ul.style.margin='.2rem 0 .4rem 1rem';ul.style.padding='0';c.items.forEach(i=>{const li=document.createElement('li');li.textContent=i;ul.appendChild(li);});n.appendChild(ul);});}
+  }
+  $('updb').classList.toggle('hide',!newer);
  }catch(e){$('upd').textContent=tr('cannot check (no internet?)');$('updb').classList.add('hide');}
 }
 async function doUpd(){
