@@ -48,6 +48,7 @@ typedef struct {
     uint16_t off_ms;
     uint8_t  count;
     uint8_t  preset;     /* 0 = the numbers above, 1 = the device's own error sound */
+    char     melody[101]; /* a melody name ("happy", "sad", ...) or RTTTL text; wins over the rest */
 } uplink_beep_t;
 
 /*

@@ -64,13 +64,16 @@ static esp_timer_handle_t s_led_off_timer;
  * esp_timer task; the led_strip RMT backend is not safe against overlap. */
 static SemaphoreHandle_t s_led_lock;
 static uint8_t s_base_r, s_base_g, s_base_b;
+/* Brightness preview from the setup page: while set, it replaces the saved
+ * brightness until the LED returns to its resting state. */
+static volatile int s_bright_override;
 
 static void led_show(uint8_t r, uint8_t g, uint8_t b)
 {
     if (!s_led_any) {
         return;
     }
-    const int br = devcfg()->led_bright;
+    const int br = s_bright_override > 0 ? s_bright_override : devcfg()->led_bright;
     r = (uint8_t)((r * br + 99) / 100 * (r > 0));
     g = (uint8_t)((g * br + 99) / 100 * (g > 0));
     b = (uint8_t)((b * br + 99) / 100 * (b > 0));
@@ -95,6 +98,7 @@ static void led_base(uint8_t r, uint8_t g, uint8_t b)
 static void led_return(void *arg)
 {
     (void)arg;
+    s_bright_override = 0;
     led_show(s_base_r, s_base_g, s_base_b);
 }
 
@@ -378,6 +382,13 @@ static volatile bool s_uplink_up;
  * to anything scanned now. Amber is the honest colour for that -- it already
  * means "cannot answer", and this is one more reason to be unable to. */
 static volatile bool s_updating;
+/* Sound events (setup page, "Sounds"). "Ready" plays once per boot: the C750
+ * sleeps and reconnects on every trigger pull, and a jingle per wake-up would
+ * be unbearable. */
+static bool s_ready_played;
+static int64_t s_scanner_snd_us;
+static bool s_netlost_played;
+static int s_down_ticks;
 
 /* Mode 1 ("only when needed"): the LED is dark at rest. A real problem, WiFi
  * or broker gone or an update running, is a short amber blink every few
@@ -385,6 +396,18 @@ static volatile bool s_updating;
 static void led_problem_tick(void *arg)
 {
     (void)arg;
+    if (!s_uplink_up && !s_updating) {
+        if (++s_down_ticks == 3 && !s_netlost_played) {      /* ~15 s */
+            s_netlost_played = true;
+            buzzer_event(BEV_NETLOST);
+        }
+    } else if (s_uplink_up) {
+        s_down_ticks = 0;
+        if (s_netlost_played) {
+            s_netlost_played = false;
+            buzzer_event(BEV_NETBACK);
+        }
+    }
     if (devcfg()->led_mode == 1 && !s_latched && (!s_uplink_up || s_updating)) {
         led_flash_us(70, 30, 0, 150 * 1000);
     }
@@ -396,6 +419,10 @@ static void refresh_ready_led(void)
         return;   /* a held verdict outranks readiness */
     }
     if ((s_scanner_up || s_scanner_seen) && s_uplink_up && !s_updating) {
+        if (!s_ready_played) {
+            s_ready_played = true;
+            buzzer_event(BEV_READY);
+        }
         LED_READY();
     } else {
         LED_NOTREADY();
@@ -438,26 +465,28 @@ static void on_scan(const char *code, size_t len)
     case UPLINK_HELD:
         ESP_LOGW(TAG, "scan held -- no uplink, no verdict until it returns");
         LED_HELD();
-        if (devcfg()->buzzer_undelivered) {
-            buzzer_play_error();
-        }
+        buzzer_event(BEV_UNDELIVERED);
         break;
     case UPLINK_DROPPED:
         ESP_LOGE(TAG, "SCAN LOST -- rescan it");
         LED_LOST();
-        if (devcfg()->buzzer_undelivered) {
-            buzzer_play_error();
-        }
+        buzzer_event(BEV_UNDELIVERED);
         break;
     }
 }
 
 static void on_link_up(void)
 {
+    const bool first = !s_ready_played;
     s_scanner_up = true;
     s_scanner_seen = true;
     portal_event(PORTAL_EV_OK, "scanner connected");
     refresh_ready_led();
+    const int64_t now = esp_timer_get_time();
+    if (!first && now - s_scanner_snd_us > 5 * 1000 * 1000) {
+        buzzer_event(BEV_SCANNER);
+    }
+    s_scanner_snd_us = now;
 }
 
 static void on_link_down(void)
@@ -593,7 +622,16 @@ static void on_ota_request(const char *url, const char *sha256)
 /* esp-mqtt event task: buzzer_play() only queues and returns. */
 static void on_beep_request(const uplink_beep_t *b)
 {
-    if (b->preset == 1) {
+    if (b->melody[0] != '\0') {
+        if (strchr(b->melody, ':') != NULL) {
+            buzzer_sound(SND_CUSTOM, b->melody);
+        } else {
+            int id = buzzer_sound_by_name(b->melody);
+            if (id > SND_OFF) {
+                buzzer_sound(id, devcfg()->rtttl);
+            }
+        }
+    } else if (b->preset == 1) {
         buzzer_play_error();    /* "error" = whatever was chosen on the page */
     } else {
         buzzer_play(b->freq_hz, b->on_ms, b->off_ms, b->count);
@@ -621,13 +659,19 @@ static const uplink_callbacks_t s_uplink_cb = {
 #define SETUP_CLEAR_PW_MS    10000
 #define SETUP_NO_WIFI_S      120
 
-static void setup_test_beep(int pattern, int freq, int vol)
+static void setup_test_beep(int sound, int freq, int vol, int max_pct,
+                            const char *rtttl)
 {
-    buzzer_preview(pattern, freq, vol);
+    if (sound < 0) {
+        buzzer_compare(freq);
+    } else {
+        buzzer_preview(sound, freq, vol, max_pct, rtttl);
+    }
 }
 
-static void setup_test_led(uint8_t r, uint8_t g, uint8_t b)
+static void setup_test_led(uint8_t r, uint8_t g, uint8_t b, int bright)
 {
+    s_bright_override = bright;     /* 0 = the saved brightness */
     led_flash_us(r, g, b, 1000 * 1000);     /* long enough to look at */
 }
 

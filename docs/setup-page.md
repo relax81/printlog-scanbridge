@@ -65,7 +65,17 @@ on the UART/COM port and defaults the onboard LED to GPIO38).
 
 ## Build-time defaults
 
-The optional piezo buzzer is described in [docs/mqtt.md](mqtt.md#beeps).
+## Sounds
+
+*Settings > Sounds* assigns a sound to each event: bridge ready (once per
+power-up, never per scanner wake-up), scanner connected, error, scan not
+delivered, WiFi or broker lost (after about 15 s) and back online. Choose from
+four simple beeps, five melodies or one custom melody in RTTTL; every event
+has a play button. A good scan stays silent, the scanner confirms it itself.
+Volume 100 is the *maximum drive* (PWM duty): *Compare* plays six beeps at 8
+to 50 % so you can pick the loudest by ear, because the loudest duty depends
+on the buzzer. The status LED lights briefly when you move the brightness
+slider, even in mode *off*. More: [docs/mqtt.md](mqtt.md#beeps).
 
 These are build-time defaults; the setup page above overrides them on the device. Credentials can live in `sdkconfig.defaults.local`, which is gitignored and picked
 up automatically. Copy `sdkconfig.defaults.local.example` to start:

@@ -561,11 +561,18 @@ static bool parse_beep(const cJSON *b, uplink_beep_t *out)
             v = (uplink_beep_t){ 1800, 200, 120, 2, 0 };
         } else if (strcmp(n, "info") == 0) {
             v = (uplink_beep_t){ 2500, 80, 0, 1, 0 };
+        } else if (strlen(n) <= 16 && strchr(n, ':') == NULL) {
+            /* Any other name is a melody; the device ignores unknown ones. */
+            strlcpy(v.melody, n, sizeof(v.melody));
         } else {
             return false;
         }
     } else if (cJSON_IsObject(b)) {
         const cJSON *f;
+        if (cJSON_IsString(f = cJSON_GetObjectItemCaseSensitive(b, "melody")) &&
+            strlen(f->valuestring) <= 100) {
+            strlcpy(v.melody, f->valuestring, sizeof(v.melody));
+        }
         if (cJSON_IsNumber(f = cJSON_GetObjectItemCaseSensitive(b, "freq"))) {
             v.freq_hz = (uint16_t)(f->valuedouble < 200 ? 200 :
                         f->valuedouble > 8000 ? 8000 : f->valuedouble);
