@@ -14,6 +14,7 @@
  */
 #include <inttypes.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "driver/gpio.h"
@@ -595,8 +596,55 @@ static void on_fm_event(fmm_event_t ev, const char *text, const fmc_result_t *r,
     portal_event(type, "%s", text);
 }
 
+/*
+ * Bridge commands: scanned like any code, but handled here and never sent on
+ * to MQTT or Filametrics, in either mode. SB-RELEASE-<minutes> lets go of the
+ * scanner so a phone can use it; the bridge takes it back by itself afterwards.
+ */
+static int s_release_min;
+static esp_timer_handle_t s_release_cmd_timer;
+
+static void release_cmd_cb(void *arg)
+{
+    (void)arg;
+    ble_scanner_release((uint32_t)s_release_min);
+}
+
+static void setup_release(int minutes)
+{
+    if (minutes > 0) {
+        portal_event(PORTAL_EV_INFO, "scanner released for %d min (setup page)", minutes);
+        ble_scanner_release((uint32_t)minutes);
+    } else {
+        portal_event(PORTAL_EV_INFO, "scanner taken back");
+        ble_scanner_resume();
+    }
+}
+
+static bool bridge_command(const char *code, size_t len)
+{
+    static const char pre[] = "SB-RELEASE-";
+    if (len <= sizeof(pre) - 1 || strncmp(code, pre, sizeof(pre) - 1) != 0) {
+        return false;
+    }
+    int min = atoi(code + sizeof(pre) - 1);
+    if (min < 1 || min > 240) {
+        return false;
+    }
+    portal_event(PORTAL_EV_INFO, "scanner released for %d min (barcode)", min);
+    buzzer_event(BEV_SCANNER);
+    /* Not from the host task: terminating the link from inside its own
+     * notification is asking for trouble. Hand it to a timer. */
+    s_release_min = min;
+    esp_timer_start_once(s_release_cmd_timer, 300 * 1000);
+    return true;
+}
+
 static void on_scan(const char *code, size_t len)
 {
+    if (bridge_command(code, len)) {
+        return;
+    }
     /* A new scan clears the previous answer: the operator has moved on to the
      * next item, and a colour left over from the last one would be read as a
      * verdict on this one. */
@@ -868,6 +916,7 @@ static void setup_status(portal_status_t *out)
     ble_scanner_info(&out->scanner_state, &out->scanner_seen_s, &out->scans);
     out->battery_pct = bat;
     out->rssi_dbm = 0;
+    out->release_left_s = ble_scanner_release_left_s();
     ble_scanner_rssi(&out->rssi_dbm);
 }
 
@@ -877,6 +926,7 @@ static const portal_callbacks_t s_portal_cb = {
     .status = setup_status,
     .scanner_set = ble_scanner_set,
     .scanner_get = ble_scanner_setting,
+    .scanner_release = setup_release,
 };
 
 static void open_setup(const char *why)
@@ -1028,5 +1078,9 @@ void app_main(void)
                                 NULL);
     ESP_ERROR_CHECK(ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 
+    {
+        const esp_timer_create_args_t ra = { .callback = release_cmd_cb, .name = "sb_release" };
+        ESP_ERROR_CHECK(esp_timer_create(&ra, &s_release_cmd_timer));
+    }
     ble_scanner_start(&s_scanner_cb);
 }

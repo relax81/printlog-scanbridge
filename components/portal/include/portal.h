@@ -25,6 +25,7 @@ typedef struct {
     int      battery_pct;     /* the scanner's, -1 unknown */
     int      rssi_dbm;        /* Bluetooth link, 0 unknown (last value while asleep) */
     uint32_t scans;           /* since boot */
+    int      release_left_s;  /* scanner released for a phone: seconds left, -1 = not released */
     bool     fm_mode;         /* running in Filametrics mode (else MQTT) */
     int      fm_queued;       /* bookings waiting for Filametrics */
     bool     fm_paused;       /* queue stopped on a refused key, the free plan or a missing password */
@@ -43,6 +44,8 @@ typedef struct {
     /* Settings pushed to the scanner itself; see ble_scanner_set(). */
     int  (*scanner_set)(const char *slot, const char *value);
     bool (*scanner_get)(int idx, const char **name, char *value, size_t len, int *state);
+    /* minutes > 0 lets go of the scanner for that long, 0 takes it back. */
+    void (*scanner_release)(int minutes);
 } portal_callbacks_t;
 
 /* Starts the web server for the setup page. It stays up for the life of the

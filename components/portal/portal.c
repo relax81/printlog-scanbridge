@@ -609,7 +609,7 @@ static esp_err_t h_status(httpd_req_t *req)
     if (!allowed(req)) {
         return ESP_OK;
     }
-    portal_status_t st = { .scanner_seen_s = -1, .battery_pct = -1 };
+    portal_status_t st = { .scanner_seen_s = -1, .battery_pct = -1, .release_left_s = -1 };
     if (s_cb.status) {
         s_cb.status(&st);
     }
@@ -660,6 +660,7 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddNumberToObject(c, "battery", st.battery_pct);
     cJSON_AddNumberToObject(c, "rssi", st.rssi_dbm);
     cJSON_AddNumberToObject(c, "scans", st.scans);
+    cJSON_AddNumberToObject(c, "release_left_s", st.release_left_s);
     return send_json(req, o);
 }
 
@@ -733,6 +734,26 @@ static esp_err_t h_scanner_post(httpd_req_t *req)
     cJSON_Delete(in);
     cJSON_AddBoolToObject(o, "ok", r >= 0);
     cJSON_AddNumberToObject(o, "state", r);   /* 0 sent, 1 waits for the scanner */
+    return send_json(req, o);
+}
+
+static esp_err_t h_release(httpd_req_t *req)
+{
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
+    cJSON *in = read_body(req);
+    int minutes = -1;
+    if (in != NULL) {
+        take_int(in, "minutes", &minutes);
+    }
+    cJSON_Delete(in);
+    bool ok = minutes >= 0 && minutes <= 240 && s_cb.scanner_release != NULL;
+    if (ok) {
+        s_cb.scanner_release(minutes);
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "ok", ok);
     return send_json(req, o);
 }
 
@@ -1010,6 +1031,7 @@ void portal_init(const portal_callbacks_t *cb)
     register_uri("/api/test", HTTP_POST, h_test);
     register_uri("/api/scanner", HTTP_GET, h_scanner_get);
     register_uri("/api/scanner", HTTP_POST, h_scanner_post);
+    register_uri("/api/release", HTTP_POST, h_release);
     register_uri("/api/update", HTTP_POST, h_update);
     register_uri("/api/reset", HTTP_POST, h_reset);
     register_uri("/api/fm", HTTP_GET, h_fm_get);
