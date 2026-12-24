@@ -13,6 +13,8 @@ nav button{background:none;border:0;border-bottom:3px solid transparent;color:va
 nav button.on{color:var(--fg);border-bottom-color:var(--acc);font-weight:600}
 main{max-width:56rem;margin:0 auto;padding:1rem}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:.8rem}
+@media(min-width:820px){.grid{grid-template-columns:repeat(3,1fr)}.span2{grid-column:span 2}}
+.stack{display:grid;gap:.8rem;align-content:start}.tryrow{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.4rem}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:.9rem 1rem}
 .card h3{margin:0 0 .5rem;font-size:.8rem;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);display:flex;align-items:center;gap:.4rem}
 .dot{width:.7rem;height:.7rem;border-radius:50%;background:var(--off);display:inline-block}.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
@@ -71,17 +73,19 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
   <div class="hide" id="updb" style="margin:.4rem 0"><button class="s" id="updgo" onclick="doUpd()" data-i="Update now"></button> <small id="updp"></small></div>
   <div class="kv"><span data-i="Setup hotspot"></span><span id="hs">-</span></div>
   <div class="kv"><span data-i="Project and updates"></span><a style="color:var(--acc)" href="https://github.com/relax81/printlog-scanbridge" target="_blank" rel="noopener">GitHub &#8599;</a></div></div>
- <div class="card hide" id="scc" style="grid-column:1/-1"><h3 data-i="Scanner settings"></h3>
+ <div class="stack span2">
+ <div class="card hide" id="scc"><h3 data-i="Scanner settings"></h3>
   <div class="mut" data-i="Sent to the scanner over Bluetooth, which keeps them. The scanner cannot tell the bridge what is set now, so the lists show only what was sent since the bridge started. Each change makes the scanner beep. If it sleeps, the change waits until you pull the trigger."></div>
   <div class="row"><div><label data-i="Beep volume"></label><select id="sc_volume" onchange="setSc('volume')"><option value="" data-i="not changed"></option><option value="0" data-i="Mute"></option><option value="1" data-i="Loud"></option><option value="2" data-i="Medium"></option><option value="3" data-i="Quiet"></option></select><small id="scs_volume"></small></div>
   <div><label data-i="Beep pitch"></label><select id="sc_pitch" onchange="setSc('pitch')"><option value="" data-i="not changed"></option><option value="4" data-i="High"></option><option value="5" data-i="Low"></option></select><small id="scs_pitch"></small></div></div>
   <div class="row"><div><label data-i="Sleep after"></label><select id="sc_sleep" onchange="setSc('sleep')"><option value="" data-i="not changed"></option><option value="02">1 min</option><option value="06">3 min</option><option value="10">5 min</option><option value="20">10 min</option><option value="60">30 min</option><option value="&lt;0">1 h</option><option value="H0">2 h</option><option value="00" data-i="Never"></option></select><small id="scs_sleep"></small></div>
   <div><label data-i="Vibration (not every model has it)"></label><select id="sc_vibration" onchange="setSc('vibration')"><option value="" data-i="not changed"></option><option value="0" data-i="Off"></option><option value="1" data-i="On"></option></select><small id="scs_vibration"></small></div></div></div>
  <div class="card"><h3 data-i="Try it"></h3><div class="mut" data-i="Plays on the pins that are saved."></div>
-  <button class="s" onclick="fb(this,()=>t('beep'),'ok')" data-i="Beep"></button>
+  <div class="tryrow"><button class="s" onclick="fb(this,()=>t('beep',null,'now'),'ok')" data-i="Beep"></button>
   <button class="s" onclick="fb(this,()=>t('led','red'),'ok')" data-i="Red"></button>
   <button class="s" onclick="fb(this,()=>t('led','green'),'ok')" data-i="Green"></button>
-  <button class="s" onclick="fb(this,()=>t('led','blue'),'ok')" data-i="Blue"></button></div>
+  <button class="s" onclick="fb(this,()=>t('led','blue'),'ok')" data-i="Blue"></button></div></div>
+ </div>
 </div></section>
 
 <section id="p-lg" class="hide"><div class="card"><ul class="log" id="log"></ul><div class="mut" id="logempty" data-i="Nothing yet. Scans and connection changes show up here."></div></div>
@@ -145,6 +149,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
 <script>
 const $=i=>document.getElementById(i);
 const D={de:{
+"Saved. The bridge restarts now...":"Gespeichert. Die Bridge startet neu...","Restarted. Settings are active.":"Neu gestartet. Die Einstellungen sind aktiv.","The bridge does not answer yet.":"Die Bridge antwortet noch nicht.",
 "Update":"Update","Update now":"Jetzt aktualisieren","checking...":"prüfe...","up to date":"aktuell","new version":"neue Version","cannot check (no internet?)":"Prüfung nicht möglich (kein Internet?)","Install the new firmware now? The bridge restarts and is offline for about a minute. Your settings are kept.":"Neue Firmware jetzt installieren? Die Bridge startet neu und ist etwa eine Minute offline. Deine Einstellungen bleiben erhalten.","downloading...":"lade herunter...","download failed":"Download fehlgeschlagen","sending to the bridge...":"sende an die Bridge...","The bridge refused it":"Die Bridge hat es abgelehnt","Installed. The bridge restarts, this page reloads when it is back.":"Installiert. Die Bridge startet neu, diese Seite lädt neu, sobald sie wieder da ist.","No answer yet. If the bridge does not come back, it returns to the old version by itself.":"Noch keine Antwort. Kommt die Bridge nicht zurück, geht sie von selbst zur alten Version zurück.","Update failed":"Update fehlgeschlagen",
 "Sounds":"Töne","Pick a sound for each event. A good scan stays silent: the scanner confirms it by itself. Each play button plays right away, without saving.":"Wähle für jedes Ereignis einen Ton. Ein guter Scan bleibt still: das bestätigt der Scanner selbst. Jeder Abspiel-Knopf spielt sofort, ohne zu speichern.","Custom melody (RTTTL)":"Eigene Melodie (RTTTL)","Choose Custom melody in the list above to use it. RTTTL is the old ring-tone text format: name:d=default length,o=octave,b=tempo:notes, for example 8c 8e 8g 2c7. p is a pause.":"Wähle oben „Eigene Melodie“, um sie zu nutzen. RTTTL ist das alte Klingelton-Textformat: Name:d=Standardlänge,o=Oktave,b=Tempo:Noten, zum Beispiel 8c,8e,8g,2c7. p ist eine Pause.","Maximum drive (volume 100)":"Maximale Ansteuerung (Lautstärke 100)","Compare":"Vergleichen","Compare plays six beeps at 8, 12, 16, 25, 33 and 50 %. Pick the loudest one as maximum drive, so that volume 100 really is the loudest this buzzer can do. The pitch slider only applies to the four simple sounds; melodies have their own notes.":"Vergleichen spielt sechs Pieptöne mit 8, 12, 16, 25, 33 und 50 %. Nimm den lautesten als maximale Ansteuerung, dann ist Lautstärke 100 wirklich das Lauteste, was dieser Buzzer kann. Die Tonhöhe gilt nur für die vier einfachen Töne, Melodien haben ihre eigene.","Project and updates":"Projekt und Updates","Off":"Aus","Short":"Kurz","Double":"Doppelt","Triple":"Dreifach","Falling":"Fallend","Happy":"Fröhlich","Sad":"Traurig","Chime":"Glocke","Alarm":"Alarm","Fanfare":"Fanfare","Custom melody":"Eigene Melodie","Bridge ready":"Bridge bereit","Scanner connected":"Scanner verbunden","Error":"Fehler","Scan not delivered":"Scan nicht zugestellt","WiFi or broker lost":"WLAN oder Broker weg","Back online":"Wieder online","Plays once after power-up, when the scanner and the broker are both there.":"Spielt einmal nach dem Einschalten, wenn Scanner und Broker da sind.","Each time the scanner wakes up and connects. Can get annoying.":"Jedes Mal, wenn der Scanner aufwacht und sich verbindet. Kann nerven.","The backend reports an error (for example a rejected scan).":"Das Backend meldet einen Fehler (zum Beispiel ein abgelehnter Scan).","A scan could not be sent (no WiFi or MQTT).":"Ein Scan konnte nicht gesendet werden (kein WLAN oder MQTT).","After about 15 seconds without a broker connection.":"Nach etwa 15 Sekunden ohne Verbindung zum Broker.","The connection is back after it was lost.":"Die Verbindung ist nach einem Ausfall wieder da.",
 'Overview':'Übersicht','Buzzer sound':'Buzzer-Ton','Buzzer on':'Buzzer an','It only sounds for errors. The scanner confirms a good scan by itself.':'Er piept nur bei Fehlern. Einen guten Scan bestätigt der Scanner selbst.','Error sound':'Fehlerton','Short':'Kurz','Double':'Doppelt','Triple':'Dreifach','Falling':'Absteigend','Volume':'Lautstärke','Quiet':'Leise','Medium':'Mittel','Loud':'Laut','Pitch':'Tonhöhe','Also beep when a scan cannot be delivered (no WiFi or MQTT)':'Auch piepen, wenn ein Scan nicht zugestellt werden kann (kein WLAN oder MQTT)','Listen':'Anhören','Listen plays right away, without saving.':'Anhören spielt sofort, ohne zu speichern.','Log':'Log','Settings':'Einstellungen','Scanner':'Scanner','Scans since start':'Scans seit Start','Address':'Adresse','Reconnects':'Verbindungsabbrüche','Device':'Gerät','Running for':'Läuft seit','Free memory':'Freier Speicher','Firmware':'Firmware','Setup hotspot':'Einrichtungs-WLAN','Try it':'Ausprobieren','Plays on the pins that are saved.':'Nutzt die gespeicherten Pins.','Beep':'Piepton','Red':'Rot','Green':'Grün','Blue':'Blau',
@@ -409,9 +414,18 @@ async function save(){
  if($('uipass').value)b.ui_pass=$('uipass').value;
  if($('uiclr').checked)b.ui_pass_clear=true;
  try{const r=await post('/api/config',b);
-  if(r.ok){msg(tr('Saved. The bridge restarts now - reconnect your phone to your normal WiFi.'),'ok');return true;}
+  if(r.ok){savedMsg();return true;}
   msg(tr('Not saved: ')+(r.error||''),'err');return false;
- }catch(e){msg(tr('Saved. The bridge restarts now - reconnect your phone to your normal WiFi.'),'ok');return true;}
+ }catch(e){savedMsg();return true;}
+}
+const onHot=location.hostname==='192.168.4.1';
+async function savedMsg(){
+ if(onHot){msg(tr('Saved. The bridge restarts now - reconnect your phone to your normal WiFi.'),'ok');return;}
+ msg(tr('Saved. The bridge restarts now...'),'ok');
+ const t0=Date.now();let down=false;
+ while(Date.now()-t0<60000){await new Promise(z=>setTimeout(z,2000));
+  try{await fetch('/api/status',{cache:'no-store'});if(down||Date.now()-t0>12000){msg(tr('Restarted. Settings are active.'),'ok');setTimeout(()=>msg(''),4000);return;}}catch(e){down=true;}}
+ msg(tr('The bridge does not answer yet.'),'err');
 }
 async function reset(){
  if(!confirm(tr('Forget WiFi, MQTT and pin settings?')))return false;
