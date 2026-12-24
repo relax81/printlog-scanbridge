@@ -70,7 +70,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
   <div class="kv"><span data-i="Update"></span><span id="upd">-</span></div>
   <div class="hide" id="updb" style="margin:.4rem 0"><button class="s" id="updgo" onclick="doUpd()" data-i="Update now"></button> <small id="updp"></small></div>
   <div class="kv"><span data-i="Setup hotspot"></span><span id="hs">-</span></div>
-  <div class="kv"><span data-i="Project and updates"></span><a href="https://github.com/relax81/printlog-scanbridge" target="_blank" rel="noopener">GitHub &#8599;</a></div></div>
+  <div class="kv"><span data-i="Project and updates"></span><a style="color:var(--acc)" href="https://github.com/relax81/printlog-scanbridge" target="_blank" rel="noopener">GitHub &#8599;</a></div></div>
  <div class="card hide" id="scc" style="grid-column:1/-1"><h3 data-i="Scanner settings"></h3>
   <div class="mut" data-i="Sent to the scanner over Bluetooth, which keeps them. The scanner cannot tell the bridge what is set now, so the lists show only what was sent since the bridge started. Each change makes the scanner beep. If it sleeps, the change waits until you pull the trigger."></div>
   <div class="row"><div><label data-i="Beep volume"></label><select id="sc_volume" onchange="setSc('volume')"><option value="" data-i="not changed"></option><option value="0" data-i="Mute"></option><option value="1" data-i="Loud"></option><option value="2" data-i="Medium"></option><option value="3" data-i="Quiet"></option></select><small id="scs_volume"></small></div>
@@ -349,7 +349,7 @@ const UP={v:'',chip:'',latest:'',busy:false};
 const PAGES='https://relax81.github.io/printlog-scanbridge/';
 async function checkUpd(){
  $('upd').textContent=tr('checking...');
- try{const r=await fetch(PAGES+'manifest.json',{cache:'no-store'});const m=await r.json();UP.latest=String(m.version||'');
+ try{const r=await fetch(PAGES+'manifest.json',{cache:'no-store'});const m=await r.json();UP.latest=String(m.fw||m.version||'');
   const same=UP.latest&&(UP.v.startsWith(UP.latest)||UP.latest.startsWith(UP.v));
   if(!UP.latest){throw 0;}
   $('upd').textContent=same?tr('up to date'):tr('new version')+' '+UP.latest;
