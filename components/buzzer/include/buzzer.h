@@ -27,6 +27,15 @@ typedef enum {
     BEV_UNDELIVERED,    /* a scan could not be delivered */
     BEV_NETLOST,        /* WiFi or broker gone for a while */
     BEV_NETBACK,        /* ...and back */
+    /* Filametrics mode only */
+    BEV_ITEM,           /* a spool or roll was scanned, now scan the place */
+    BEV_REMIND,         /* still waiting for the place (repeats) */
+    BEV_DONE,           /* the booking went through at Filametrics */
+    BEV_ORDER,          /* a place scanned before any roll */
+    BEV_WRONG,          /* not a Filametrics code, or an unsupported one */
+    BEV_EXPIRED,        /* the time between roll and place ran out */
+    BEV_QUEUED,         /* the booking is saved and waits for the network */
+    BEV_APIERR,         /* Filametrics refused the booking */
     BEV_COUNT
 } buzzer_event_t;
 

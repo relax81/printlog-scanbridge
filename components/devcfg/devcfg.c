@@ -29,6 +29,13 @@ void devcfg_defaults(devcfg_t *c)
     /* ready: happy, scanner: off, error: triple, undelivered: triple,
      * net lost: sad, net back: off */
     c->snd[0] = 5; c->snd[1] = 0; c->snd[2] = 3; c->snd[3] = 3; c->snd[4] = 6; c->snd[5] = 0;
+    /* Filametrics mode: roll seen: off (the scanner confirms), reminder:
+     * short, booked: happy, wrong order: triple, wrong code: triple,
+     * window over: sad, queued: double, API refused: triple */
+    c->snd[6] = 0; c->snd[7] = 1; c->snd[8] = 5; c->snd[9] = 3;
+    c->snd[10] = 3; c->snd[11] = 6; c->snd[12] = 2; c->snd[13] = 3;
+    c->fm_window = 30;
+    c->fm_replace = true;
     c->buzzer_max = 16;
     c->buzzer_freq = 1000;
     c->buzzer_vol = 100;
@@ -96,7 +103,7 @@ void devcfg_load(void)
         if (nvs_get_i32(h, "bund", &und) == ESP_OK && und == 0) {
             s_cfg.snd[3] = 0;
         }
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < DEVCFG_SND; i++) {
             char key[8];
             snprintf(key, sizeof(key), "snd%d", i);
             get_int(h, key, &s_cfg.snd[i]);
@@ -127,6 +134,15 @@ void devcfg_load(void)
     if (s_cfg.led_bright < 5 || s_cfg.led_bright > 100) s_cfg.led_bright = 100;
     get_int(h, "buzzer", &s_cfg.buzzer_gpio);
     get_int(h, "lamp", &s_cfg.lamp_gpio);
+    get_str(h, "fmkey", s_cfg.fm_key, sizeof(s_cfg.fm_key));
+    get_int(h, "fmmode", &s_cfg.fm_mode);
+    get_int(h, "fmwin", &s_cfg.fm_window);
+    get_int(h, "fmrem", &s_cfg.fm_remind);
+    v = s_cfg.fm_live;        get_int(h, "fmlive", &v); s_cfg.fm_live = v != 0;
+    v = s_cfg.fm_replace;     get_int(h, "fmrepl", &v); s_cfg.fm_replace = v != 0;
+    if (s_cfg.fm_mode < 0 || s_cfg.fm_mode > 1) s_cfg.fm_mode = 0;
+    if (s_cfg.fm_window < 5 || s_cfg.fm_window > 300) s_cfg.fm_window = 30;
+    if (s_cfg.fm_remind < 0 || s_cfg.fm_remind > 120) s_cfg.fm_remind = 0;
     v = s_cfg.led_rgb;        get_int(h, "rgb", &v);  s_cfg.led_rgb = v != 0;
     v = s_cfg.lamp_active_low; get_int(h, "lamplow", &v); s_cfg.lamp_active_low = v != 0;
     nvs_close(h);
@@ -147,7 +163,7 @@ static bool pin_ok(int p)
 
 static bool save_snd(nvs_handle_t h, const devcfg_t *c)
 {
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < DEVCFG_SND; i++) {
         char key[8];
         snprintf(key, sizeof(key), "snd%d", i);
         if (nvs_set_i32(h, key, c->snd[i]) != ESP_OK) {
@@ -172,8 +188,17 @@ bool devcfg_save(const devcfg_t *c)
             }
         }
     }
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < DEVCFG_SND; i++) {
         if (c->snd[i] < 0 || c->snd[i] > 10) {
+            return false;
+        }
+    }
+    if (c->fm_mode < 0 || c->fm_mode > 1 || c->fm_window < 5 || c->fm_window > 300 ||
+        c->fm_remind < 0 || c->fm_remind > 120) {
+        return false;
+    }
+    for (const char *k = c->fm_key; *k != 0; k++) {
+        if ((unsigned char)*k <= ' ' || (unsigned char)*k > '~' || *k == '"' || *k == '\\') {
             return false;
         }
     }
@@ -233,6 +258,12 @@ bool devcfg_save(const devcfg_t *c)
         nvs_set_i32(h, "lamp", c->lamp_gpio) == ESP_OK &&
         nvs_set_i32(h, "rgb", c->led_rgb) == ESP_OK &&
         nvs_set_i32(h, "lamplow", c->lamp_active_low) == ESP_OK &&
+        nvs_set_str(h, "fmkey", c->fm_key) == ESP_OK &&
+        nvs_set_i32(h, "fmmode", c->fm_mode) == ESP_OK &&
+        nvs_set_i32(h, "fmwin", c->fm_window) == ESP_OK &&
+        nvs_set_i32(h, "fmrem", c->fm_remind) == ESP_OK &&
+        nvs_set_i32(h, "fmlive", c->fm_live) == ESP_OK &&
+        nvs_set_i32(h, "fmrepl", c->fm_replace) == ESP_OK &&
         nvs_commit(h) == ESP_OK;
     nvs_close(h);
     return ok;
