@@ -2,6 +2,13 @@
 
 Newest first. The number in `VERSION` is the firmware version: new features raise the middle number, fixes the last one. Every change to the firmware raises it (CI checks this); documentation-only changes do not. The setup page shows the entries newer than the running version when an update is available.
 
+## 1.5.0 - 2026-12-24
+
+- New optional mode: send scans straight to Filametrics instead of MQTT (either one, never both). Scan a roll or spool first, then a storage location or printer; the bridge moves the roll through the Filametrics API. Sounds and LED for every step (roll read, reminder, booked, wrong order, unusable code, time ran out, saved for later, refused), a configurable time window and an optional repeating reminder.
+- Bookings are kept on the bridge, also across a power cut, and retried until Filametrics accepts them. Dry run mode (default) looks everything up but moves nothing. The API key is stored write-only and never shown again; writing needs the Filametrics Pro plan.
+- Setup page: new "Connection" tab with a switch between MQTT and Filametrics API; the settings of the mode that is not active stay saved. The connection test moved there too.
+- The scan log shows the whole scanned code (it was cut at 60 characters).
+
 ## 1.4.4 - 2026-12-24
 
 - Update from the setup page: the progress bar no longer sticks at "sending" when the bridge restarts before it answers. The page now tells the steps apart (sending, checking and installing, restarting, done and which version runs), keeps the old firmware version in the tile while updating and reloads once the new version runs. The bridge also waits a moment so its reply gets out before it restarts.

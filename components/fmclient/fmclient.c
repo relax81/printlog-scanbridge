@@ -156,8 +156,8 @@ typedef struct {
     int  err;                   /* 0, or a negative transport error */
 } http_t;
 
-static void http_do(const char *method, const char *path, const char *body,
-                    char *resp, size_t cap, http_t *h)
+static void http_do_locked(const char *method, const char *path, const char *body,
+                           char *resp, size_t cap, http_t *h)
 {
     memset(h, 0, sizeof(*h));
     resp[0] = 0;
@@ -247,6 +247,17 @@ static void http_do(const char *method, const char *path, const char *body,
     }
 }
 
+/* One connection at a time: two TLS sessions would double the memory peak. */
+static SemaphoreHandle_t s_tls_mu;
+
+static void http_do(const char *method, const char *path, const char *body,
+                    char *resp, size_t cap, http_t *h)
+{
+    xSemaphoreTake(s_tls_mu, portMAX_DELAY);
+    http_do_locked(method, path, body, resp, cap, h);
+    xSemaphoreGive(s_tls_mu);
+}
+
 /* ------------------------------------------------------------------ */
 /* one booking */
 
@@ -312,26 +323,35 @@ static void classify(const http_t *h, const char *resp, fmc_result_t *r)
     r->refused = true;
 }
 
+/* The same three conditions before any request. false = r says why. */
+static bool precheck(fmc_result_t *r)
+{
+    if (devcfg()->fm_key[0] == 0) {
+        set_reason(r, "auth");
+        r->queued = true;
+        strlcpy(r->detail, "no API key saved", sizeof(r->detail));
+        return false;
+    }
+    if (!netlink_is_up()) {
+        set_reason(r, "net");
+        r->queued = true;
+        return false;
+    }
+    if (!ensure_time()) {
+        set_reason(r, "time");
+        r->queued = true;
+        return false;
+    }
+    return true;
+}
+
 static void process(const job_t *j, fmc_result_t *r, int *retry_after_s)
 {
     memset(r, 0, sizeof(*r));
     strlcpy(r->item, j->item, sizeof(r->item));
     *retry_after_s = 0;
 
-    if (devcfg()->fm_key[0] == 0) {
-        set_reason(r, "auth");
-        r->queued = true;
-        strlcpy(r->detail, "no API key saved", sizeof(r->detail));
-        return;
-    }
-    if (!netlink_is_up()) {
-        set_reason(r, "net");
-        r->queued = true;
-        return;
-    }
-    if (!ensure_time()) {
-        set_reason(r, "time");
-        r->queued = true;
+    if (!precheck(r)) {
         return;
     }
 
@@ -399,6 +419,113 @@ static void process(const job_t *j, fmc_result_t *r, int *retry_after_s)
         classify(&h, resp, r);
     }
     free(resp);
+}
+
+/* ------------------------------------------------------------------ */
+/* what a .../qrcodes/<uuid> label points to, remembered per label */
+
+#define QC_MAX 32
+
+typedef struct {
+    char    qr[FM_ID_LEN];
+    uint8_t kind;               /* fm_kind_t */
+    char    id[FM_ID_LEN];
+} qc_t;
+
+static qc_t s_qc[QC_MAX];
+static int s_qc_n, s_qc_next;
+
+static void qc_load(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) {
+        return;
+    }
+    size_t len = 0;
+    if (nvs_get_blob(h, "qc", NULL, &len) == ESP_OK && len > 0 &&
+        len % sizeof(qc_t) == 0 && len <= sizeof(s_qc) &&
+        nvs_get_blob(h, "qc", s_qc, &len) == ESP_OK) {
+        s_qc_n = (int)(len / sizeof(qc_t));
+        s_qc_next = s_qc_n % QC_MAX;
+    }
+    nvs_close(h);
+}
+
+static void qc_save(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_blob(h, "qc", s_qc, sizeof(qc_t) * (size_t)s_qc_n);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+static const qc_t *qc_find(const char *qr)
+{
+    for (int i = 0; i < s_qc_n; i++) {
+        if (strcmp(s_qc[i].qr, qr) == 0) {
+            return &s_qc[i];
+        }
+    }
+    return NULL;
+}
+
+bool fmclient_resolve(const char *qr, fm_code_t *out, fmc_result_t *err)
+{
+    memset(err, 0, sizeof(*err));
+    strlcpy(err->item, qr, sizeof(err->item));
+    const qc_t *hit = qc_find(qr);
+    if (hit != NULL) {
+        out->kind = (fm_kind_t)hit->kind;
+        strlcpy(out->id, hit->id, sizeof(out->id));
+        return true;
+    }
+    if (!precheck(err)) {
+        return false;
+    }
+    char *resp = malloc(2048);
+    if (resp == NULL) {
+        set_reason(err, "net");
+        err->queued = true;
+        return false;
+    }
+    char path[64];
+    snprintf(path, sizeof(path), "/api/qr-codes/%s", qr);
+    http_t h;
+    http_do("GET", path, NULL, resp, 2048, &h);
+    bool ok = false;
+    if (h.status == 200) {
+        const char *body = strstr(resp, "\r\n\r\n");
+        char type[24] = "", did[FM_ID_LEN] = "";
+        if (body != NULL && json_str(body, "data_type", type, sizeof(type)) &&
+            json_str(body, "data_id", did, sizeof(did)) && is_uuid(did)) {
+            fm_kind_t k = FM_KIND_NONE;       /* anything else counts as a wrong code */
+            if (strcmp(type, "filaments") == 0) k = FM_KIND_FILAMENT;
+            else if (strcmp(type, "spools") == 0) k = FM_KIND_SPOOL;
+            else if (strcmp(type, "locations") == 0) k = FM_KIND_LOCATION;
+            out->kind = k;
+            strlcpy(out->id, did, sizeof(out->id));
+            ok = true;
+            if (k != FM_KIND_NONE) {
+                qc_t *e = &s_qc[s_qc_next];
+                memset(e, 0, sizeof(*e));
+                strlcpy(e->qr, qr, sizeof(e->qr));
+                e->kind = (uint8_t)k;
+                strlcpy(e->id, did, sizeof(e->id));
+                s_qc_next = (s_qc_next + 1) % QC_MAX;
+                if (s_qc_n < QC_MAX) s_qc_n++;
+                qc_save();
+            }
+        } else {
+            set_reason(err, "refused");
+            strlcpy(err->detail, "unexpected answer for this label", sizeof(err->detail));
+        }
+    } else {
+        classify(&h, resp, err);
+    }
+    free(resp);
+    return ok;
 }
 
 /* ------------------------------------------------------------------ */
@@ -500,6 +627,8 @@ void fmclient_init(const fmc_callbacks_t *cb)
         return;
     }
     s_mu = xSemaphoreCreateMutex();
+    s_tls_mu = xSemaphoreCreateMutex();
+    qc_load();
     if (cb != NULL) {
         s_cb = *cb;
     }

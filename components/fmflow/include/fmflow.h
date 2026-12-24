@@ -3,16 +3,19 @@
  * roll), then, within a time window, the place (a storage location or a
  * printer). No ESP-IDF in here, so a PC can test it.
  *
- * What a code means comes from its address alone, so a scan is understood
- * without any network:
+ * What a code means comes from two kinds of label:
  *
- *   https://api.myfilametrics.com/api/qr-codes/by-resource/spools/<uuid>
- *                                                         filaments/<uuid>
- *                                                         locations/<uuid>
+ *   .../api/qr-codes/by-resource/spools/<uuid>      says what it is (refillable
+ *                                filaments/<uuid>   spools carry this one)
+ *                                locations/<uuid>
+ *   https://app.myfilametrics.com/qrcodes/<uuid>    does not: rolls, storage
+ *                                                   locations and printers carry
+ *                                                   this one. Filametrics has to
+ *                                                   be asked what it points to.
  *
- * (a printer is a location that carries printer data). The older form
- * .../qrcodes/<uuid> does not say what it points to; it is recognised and
- * refused with its own message.
+ * (A printer is a location that carries printer data.) The first kind is
+ * understood on the spot; for the second, fm_flow_scan() answers FM_ACT_RESOLVE
+ * and the caller looks the code up and feeds the answer to fm_flow_feed().
  */
 #pragma once
 
@@ -26,7 +29,7 @@ typedef enum {
     FM_KIND_SPOOL,
     FM_KIND_FILAMENT,    /* a roll */
     FM_KIND_LOCATION,
-    FM_KIND_LEGACY,      /* .../qrcodes/<uuid>: type unknown without a lookup */
+    FM_KIND_LABEL,       /* .../qrcodes/<uuid>: what it is must be looked up */
 } fm_kind_t;
 
 typedef struct {
@@ -44,7 +47,7 @@ typedef enum {
     FM_ACT_BOOK,         /* thing + place complete: book it (out->item, out->target) */
     FM_ACT_ORDER_ERR,    /* a place with no thing before it */
     FM_ACT_WRONG_ERR,    /* not a Filametrics code */
-    FM_ACT_LEGACY_ERR,   /* old label form, not supported */
+    FM_ACT_RESOLVE,      /* a .../qrcodes/<uuid> label: look it up (out->item.id), then fm_flow_feed() */
     FM_ACT_SECOND_ERR,   /* another thing while one is held (replacing is off) */
 } fm_act_t;
 
@@ -74,6 +77,11 @@ void fm_flow_init(fm_flow_t *f, uint32_t window_ms, uint32_t remind_ms, bool rep
 
 /* Feeds one scan. `now_ms` is any monotonic millisecond clock. */
 void fm_flow_scan(fm_flow_t *f, const char *code, uint32_t now_ms, fm_out_t *out);
+
+/* Feeds a code that is already classified: used after a lookup, with the
+ * time the code was scanned. kind FM_KIND_NONE = the lookup said "something
+ * else" (a project, say) and counts as a wrong code. */
+void fm_flow_feed(fm_flow_t *f, const fm_code_t *c, uint32_t now_ms, fm_out_t *out);
 
 /* Call about once a second. */
 fm_tick_t fm_flow_tick(fm_flow_t *f, uint32_t now_ms);

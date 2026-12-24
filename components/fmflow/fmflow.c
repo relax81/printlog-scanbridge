@@ -64,7 +64,7 @@ fm_kind_t fm_parse(const char *code, fm_code_t *out)
         const char *u = strrchr(p, '/') + 1;
         if (strlen(u) >= 36 && is_uuid(u)) {
             take_uuid(u, out);
-            out->kind = FM_KIND_LEGACY;
+            out->kind = FM_KIND_LABEL;
         }
     }
     return out->kind;
@@ -85,20 +85,29 @@ static bool expired(const fm_flow_t *f, uint32_t now)
 
 void fm_flow_scan(fm_flow_t *f, const char *code, uint32_t now_ms, fm_out_t *out)
 {
-    memset(out, 0, sizeof(*out));
     fm_code_t c;
-    fm_kind_t k = fm_parse(code, &c);
+    fm_parse(code, &c);
+    if (c.kind == FM_KIND_LABEL) {
+        memset(out, 0, sizeof(*out));
+        out->act = FM_ACT_RESOLVE;
+        out->item = c;
+        return;
+    }
+    fm_flow_feed(f, &c, now_ms, out);
+}
+
+void fm_flow_feed(fm_flow_t *f, const fm_code_t *cc, uint32_t now_ms, fm_out_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    fm_code_t c = *cc;
+    fm_kind_t k = c.kind;
 
     if (f->holding && expired(f, now_ms)) {
         f->holding = false;     /* the tick may not have run yet */
     }
 
-    if (k == FM_KIND_NONE) {
+    if (k == FM_KIND_NONE || k == FM_KIND_LABEL) {
         out->act = FM_ACT_WRONG_ERR;
-        return;
-    }
-    if (k == FM_KIND_LEGACY) {
-        out->act = FM_ACT_LEGACY_ERR;
         return;
     }
     if (k == FM_KIND_LOCATION) {

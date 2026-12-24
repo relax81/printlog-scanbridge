@@ -9,6 +9,7 @@
 #include <time.h>
 
 #include "cJSON.h"
+#include "devcfg.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -322,7 +323,8 @@ bool apitest_start(const char *key, const char *host, int runs)
     }
     snprintf(s_host, sizeof(s_host), "%s", host != NULL && host[0] ? host : DEFAULT_HOST);
     wipe_key();
-    s_key = strdup(key != NULL ? key : "");
+    /* No key typed: use the saved one, so the test checks what the mode will use. */
+    s_key = strdup(key != NULL && key[0] ? key : devcfg()->fm_key);
     if (s_key == NULL) {
         return false;
     }

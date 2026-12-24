@@ -21,7 +21,7 @@ int main(void)
     CHECK(fm_parse(ROLL, &c) == FM_KIND_FILAMENT);
     CHECK(fm_parse(LOC, &c) == FM_KIND_LOCATION);
     CHECK(strcmp(c.id, "33333333-aaaa-4bbb-8ccc-444444444444") == 0);   /* lower case */
-    CHECK(fm_parse("https://app.myfilametrics.com/qrcodes/" U1, &c) == FM_KIND_LEGACY);
+    CHECK(fm_parse("https://app.myfilametrics.com/qrcodes/" U1, &c) == FM_KIND_LABEL);
     CHECK(fm_parse("L-ABCD", &c) == FM_KIND_NONE);
     CHECK(fm_parse(BASE "printers/" U1, &c) == FM_KIND_NONE);
     CHECK(fm_parse(BASE "spools/not-a-uuid", &c) == FM_KIND_NONE);
@@ -67,8 +67,25 @@ int main(void)
     fm_flow_scan(&f, "A-1234", 100, &o);
     CHECK(o.act == FM_ACT_WRONG_ERR);
     fm_flow_scan(&f, "https://app.myfilametrics.com/qrcodes/" U1, 200, &o);
-    CHECK(o.act == FM_ACT_LEGACY_ERR);
-    CHECK(fm_flow_waiting(&f, 300, NULL));
+    CHECK(o.act == FM_ACT_RESOLVE && strcmp(o.item.id, U1) == 0);
+    CHECK(fm_flow_waiting(&f, 300, NULL));          /* asking does not disturb what is held */
+
+    /* a label that turned out to be a place, fed after the lookup */
+    {
+        fm_code_t r = { .kind = FM_KIND_LOCATION };
+        strcpy(r.id, "55555555-aaaa-4bbb-8ccc-666666666666");
+        fm_flow_feed(&f, &r, 400, &o);
+        CHECK(o.act == FM_ACT_BOOK && strcmp(o.target.id, r.id) == 0);
+        /* a label that turned out to be a roll */
+        r.kind = FM_KIND_FILAMENT;
+        fm_flow_feed(&f, &r, 500, &o);
+        CHECK(o.act == FM_ACT_ITEM);
+        /* a label that is neither */
+        r.kind = FM_KIND_NONE;
+        fm_flow_feed(&f, &r, 600, &o);
+        CHECK(o.act == FM_ACT_WRONG_ERR);
+        CHECK(fm_flow_waiting(&f, 700, NULL));
+    }
 
     /* reminder and expiry */
     fm_flow_init(&f, 30000, 10000, true);

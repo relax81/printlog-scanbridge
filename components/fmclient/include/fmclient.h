@@ -51,6 +51,15 @@ typedef struct {
 
 void fmclient_init(const fmc_callbacks_t *cb);
 
+/*
+ * What a .../qrcodes/<uuid> label points to (GET /api/qr-codes/<uuid>), kept
+ * per label in flash so every label is looked up only once. Blocks for the
+ * length of one request: call it from a task, not from the BLE callback.
+ * true: *out holds the kind (FM_KIND_NONE = a thing the bridge does not use,
+ * such as a project) and the id. false: *err says why (no network, key, ...).
+ */
+bool fmclient_resolve(const char *qr_uuid, fm_code_t *out, fmc_result_t *err);
+
 /* Queues a booking and starts working on it. false: the queue is full. */
 bool fmclient_book(fm_kind_t item_kind, const char *item_id, const char *place_id);
 
