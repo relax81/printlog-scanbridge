@@ -2,6 +2,10 @@
 
 Newest first. The number in `VERSION` is the firmware version: new features raise the middle number, fixes the last one. Every change to the firmware raises it (CI checks this); documentation-only changes do not. The setup page shows the entries newer than the running version when an update is available.
 
+## 1.4.3 - 2026-12-24
+
+- TLS: support cross-signed certificate chains in the certificate bundle (fixes "No matching trusted root certificate found" for servers whose chain ends in a cross-signed certificate, such as api.myfilametrics.com). Certificate checking stays on.
+
 ## 1.4.2 - 2026-12-24
 
 - The update on the Overview shows one progress bar over all steps: download, sending to the bridge, restart, with the note not to unplug the bridge until the page reloads.
