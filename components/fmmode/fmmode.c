@@ -54,7 +54,7 @@ static const char *kind_name(fm_kind_t k)
 
 static void on_booking(const fmc_result_t *r)
 {
-    char t[96];
+    char t[160];
     if (r->ok) {
         snprintf(t, sizeof(t), r->dry ? "dry run: would move %s%s%s" : "moved %s%s%s", r->item,
                  r->place[0] ? " to " : "", r->place);
@@ -134,7 +134,7 @@ static void scan_task(void *arg)
             emit(FMM_READING, "reading label...", NULL, 0);
             fmc_result_t err;
             if (!fmclient_resolve(o.item.id, &resolved, &err)) {
-                char t[96];
+                char t[160];
                 snprintf(t, sizeof(t), "label not understood (%s) %s", err.reason, err.detail);
                 emit(FMM_LOOKUP_FAILED, t, &err, 0);
                 continue;
