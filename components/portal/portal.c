@@ -20,6 +20,7 @@
 #include "lwip/sockets.h"
 #include "mbedtls/base64.h"
 #include "netlink.h"
+#include "updater.h"
 #include "sdkconfig.h"
 
 static const char *TAG = "scanbridge.portal";
@@ -203,7 +204,10 @@ static bool allowed(httpd_req_t *req)
             same = h != NULL && hdr_is(req, "Host", host, sizeof(host)) &&
                    strcmp(h + 3, host) == 0;
         }
-        if (!json || !same) {
+        bool bin = hdr_is(req, "Content-Type", v, sizeof(v)) &&
+                   strncmp(v, "application/octet-stream", 24) == 0 &&
+                   strcmp(req->uri, "/api/update") == 0;
+        if (!(json || bin) || !same) {
             httpd_resp_set_status(req, "403 Forbidden");
             httpd_resp_send(req, "Refused", HTTPD_RESP_USE_STRLEN);
             return false;
@@ -733,6 +737,61 @@ static esp_err_t h_test(httpd_req_t *req)
     return send_json(req, o);
 }
 
+/* Firmware pushed from the browser. The page downloads the image from the
+ * project's GitHub Pages and posts it here, so the bridge needs no TLS. Same
+ * password and same-origin rules as everything else; the updater refuses
+ * anything that is not scanbridge firmware for this chip. */
+static esp_err_t h_update(httpd_req_t *req)
+{
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
+    const char *why = updater_upload_begin(req->content_len);
+    const bool began = why == NULL;
+    uint8_t *buf = why ? NULL : malloc(4096);
+    if (!why && buf == NULL) {
+        updater_upload_abort();
+        why = "out of memory";
+    }
+    size_t left = req->content_len;
+    while (why == NULL && left > 0) {
+        size_t n = 0;
+        size_t want = left < 4096 ? left : 4096;
+        while (n < want && n < 4096) {      /* fill the chunk: the first one carries the header */
+            int r = httpd_req_recv(req, (char *)buf + n, want - n);
+            if (r == HTTPD_SOCK_ERR_TIMEOUT) {
+                continue;
+            }
+            if (r <= 0) {
+                why = "connection lost";
+                break;
+            }
+            n += (size_t)r;
+        }
+        if (why == NULL) {
+            why = updater_upload_write(buf, n);
+            left -= n;
+        }
+    }
+    free(buf);
+    if (why == NULL) {
+        why = updater_upload_finish();
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "ok", why == NULL);
+    if (why != NULL) {
+        if (began) {
+            updater_upload_abort();
+        }
+        cJSON_AddStringToObject(o, "error", why);
+        httpd_resp_set_status(req, "400 Bad Request");
+        return send_json(req, o);
+    }
+    esp_err_t e = send_json(req, o);
+    updater_upload_done(true, "uploaded from the setup page");   /* drains, then reboots */
+    return e;
+}
+
 static esp_err_t h_reset(httpd_req_t *req)
 {
     if (!allowed(req)) {
@@ -807,6 +866,7 @@ void portal_init(const portal_callbacks_t *cb)
     register_uri("/api/test", HTTP_POST, h_test);
     register_uri("/api/scanner", HTTP_GET, h_scanner_get);
     register_uri("/api/scanner", HTTP_POST, h_scanner_post);
+    register_uri("/api/update", HTTP_POST, h_update);
     register_uri("/api/reset", HTTP_POST, h_reset);
     httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, h_redirect);
     ESP_LOGI(TAG, "setup page served on port 80%s",

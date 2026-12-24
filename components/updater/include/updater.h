@@ -64,3 +64,25 @@ void updater_mark_valid(void);
 
 /* One line of health for the heartbeat, e.g. "ota=idle" or "ota=42%". */
 void updater_status(char *out, size_t len);
+
+/*
+ * Update from a file the caller already has, pushed in pieces (the setup page
+ * uploads the image from the browser, so the bridge needs no TLS and no
+ * internet access of its own).
+ *
+ *   updater_upload_begin(total)      refused while another update runs
+ *   updater_upload_write(buf, len)   in order; the first call must carry at
+ *                                    least 64 bytes (the image header)
+ *   updater_upload_finish()          validates the image and makes it bootable
+ *   updater_upload_done(ok)          tells the app: it drains the queue and
+ *                                    reboots on success (this blocks)
+ *
+ * Anything that is not a scanbridge image for this chip is refused before it
+ * touches the running slot, and the rollback gate applies as for any update.
+ * Returns NULL on success, else a short reason.
+ */
+const char *updater_upload_begin(size_t total);
+const char *updater_upload_write(const void *buf, size_t len);
+const char *updater_upload_finish(void);
+void updater_upload_abort(void);
+void updater_upload_done(bool ok, const char *detail);
