@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "esp_app_desc.h"
+#include "esp_app_format.h"
 #include "esp_https_ota.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
@@ -14,6 +16,7 @@
  * fails with a bare "No such file or directory" and no hint that the
  * replacement is psa_hash_setup()/update()/finish(). */
 #include "psa/crypto.h"
+#include "sdkconfig.h"
 
 static const char *TAG = "scanbridge.ota";
 
@@ -184,6 +187,102 @@ static void updater_task(void *arg)
 
     report_done(true, "reboot to run it");
     vTaskDelete(NULL);
+}
+
+/* ------------------------------------------------------------------ */
+/* upload from the setup page                                          */
+
+static esp_ota_handle_t s_up_h;
+static const esp_partition_t *s_up_part;
+static size_t s_up_got;
+static bool s_up_open;
+
+const char *updater_upload_begin(size_t total)
+{
+    if (s_busy || s_up_open) {
+        return "an update is already running";
+    }
+    s_up_part = esp_ota_get_next_update_partition(NULL);
+    if (s_up_part == NULL) {
+        return "no update slot";
+    }
+    if (total < 100 * 1024 || total > s_up_part->size) {
+        return "wrong file size";
+    }
+    s_busy = true;
+    s_percent = 0;
+    s_up_got = 0;
+    s_up_open = false;
+    return NULL;
+}
+
+const char *updater_upload_write(const void *buf, size_t len)
+{
+    if (!s_busy) {
+        return "no update running";
+    }
+    if (s_up_got == 0) {
+        /* Header: magic, chip id, and the app descriptor that follows the
+         * first segment header. Wrong chip or another project: refuse. */
+        const esp_image_header_t *h = buf;
+        const esp_app_desc_t *d = (const esp_app_desc_t *)
+            ((const uint8_t *)buf + sizeof(esp_image_header_t) +
+             sizeof(esp_image_segment_header_t));
+        const esp_app_desc_t *me = esp_app_get_description();
+        if (len < sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) +
+                  sizeof(esp_app_desc_t) || h->magic != ESP_IMAGE_HEADER_MAGIC) {
+            return "not a firmware image";
+        }
+        if (h->chip_id != CONFIG_IDF_FIRMWARE_CHIP_ID) {
+            return "image is for another chip";
+        }
+        if (d->magic_word != ESP_APP_DESC_MAGIC_WORD ||
+            strncmp(d->project_name, me->project_name, sizeof(d->project_name)) != 0) {
+            return "image is not scanbridge firmware";
+        }
+        if (esp_ota_begin(s_up_part, OTA_WITH_SEQUENTIAL_WRITES, &s_up_h) != ESP_OK) {
+            return "cannot open the update slot";
+        }
+        s_up_open = true;
+        if (s_cb.on_begin) {
+            s_cb.on_begin();
+        }
+    }
+    if (esp_ota_write(s_up_h, buf, len) != ESP_OK) {
+        return "flash write failed";
+    }
+    s_up_got += len;
+    return NULL;
+}
+
+const char *updater_upload_finish(void)
+{
+    if (!s_up_open) {
+        return "no data";
+    }
+    s_up_open = false;
+    if (esp_ota_end(s_up_h) != ESP_OK) {
+        return "image check failed (damaged or truncated)";
+    }
+    if (esp_ota_set_boot_partition(s_up_part) != ESP_OK) {
+        return "cannot select the new image";
+    }
+    return NULL;
+}
+
+void updater_upload_abort(void)
+{
+    if (s_up_open) {
+        esp_ota_abort(s_up_h);
+        s_up_open = false;
+    }
+    s_busy = false;
+    s_percent = -1;
+}
+
+void updater_upload_done(bool ok, const char *detail)
+{
+    report_done(ok, detail);
 }
 
 void updater_init(const updater_callbacks_t *cb)

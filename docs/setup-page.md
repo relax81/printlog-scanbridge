@@ -65,6 +65,10 @@ on the UART/COM port and defaults the onboard LED to GPIO38).
 
 ## Build-time defaults
 
+## Updates
+
+The Overview tells you when a newer build is available and updates the bridge with one button, without USB. Details: [docs/updates.md](updates.md).
+
 ## Sounds
 
 *Settings > Sounds* assigns a sound to each event: bridge ready (once per

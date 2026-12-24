@@ -67,6 +67,8 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
   <div class="kv"><span data-i="Running for"></span><span id="up">-</span></div>
   <div class="kv"><span data-i="Free memory"></span><span id="hp">-</span></div>
   <div class="kv"><span data-i="Firmware"></span><span id="fw">-</span></div>
+  <div class="kv"><span data-i="Update"></span><span id="upd">-</span></div>
+  <div class="hide" id="updb" style="margin:.4rem 0"><button class="s" id="updgo" onclick="doUpd()" data-i="Update now"></button> <small id="updp"></small></div>
   <div class="kv"><span data-i="Setup hotspot"></span><span id="hs">-</span></div>
   <div class="kv"><span data-i="Project and updates"></span><a href="https://github.com/relax81/printlog-scanbridge" target="_blank" rel="noopener">GitHub &#8599;</a></div></div>
  <div class="card hide" id="scc" style="grid-column:1/-1"><h3 data-i="Scanner settings"></h3>
@@ -143,6 +145,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
 <script>
 const $=i=>document.getElementById(i);
 const D={de:{
+"Update":"Update","Update now":"Jetzt aktualisieren","checking...":"prüfe...","up to date":"aktuell","new version":"neue Version","cannot check (no internet?)":"Prüfung nicht möglich (kein Internet?)","Install the new firmware now? The bridge restarts and is offline for about a minute. Your settings are kept.":"Neue Firmware jetzt installieren? Die Bridge startet neu und ist etwa eine Minute offline. Deine Einstellungen bleiben erhalten.","downloading...":"lade herunter...","download failed":"Download fehlgeschlagen","sending to the bridge...":"sende an die Bridge...","The bridge refused it":"Die Bridge hat es abgelehnt","Installed. The bridge restarts, this page reloads when it is back.":"Installiert. Die Bridge startet neu, diese Seite lädt neu, sobald sie wieder da ist.","No answer yet. If the bridge does not come back, it returns to the old version by itself.":"Noch keine Antwort. Kommt die Bridge nicht zurück, geht sie von selbst zur alten Version zurück.","Update failed":"Update fehlgeschlagen",
 "Sounds":"Töne","Pick a sound for each event. A good scan stays silent: the scanner confirms it by itself. Each play button plays right away, without saving.":"Wähle für jedes Ereignis einen Ton. Ein guter Scan bleibt still: das bestätigt der Scanner selbst. Jeder Abspiel-Knopf spielt sofort, ohne zu speichern.","Custom melody (RTTTL)":"Eigene Melodie (RTTTL)","Choose Custom melody in the list above to use it. RTTTL is the old ring-tone text format: name:d=default length,o=octave,b=tempo:notes, for example 8c 8e 8g 2c7. p is a pause.":"Wähle oben „Eigene Melodie“, um sie zu nutzen. RTTTL ist das alte Klingelton-Textformat: Name:d=Standardlänge,o=Oktave,b=Tempo:Noten, zum Beispiel 8c,8e,8g,2c7. p ist eine Pause.","Maximum drive (volume 100)":"Maximale Ansteuerung (Lautstärke 100)","Compare":"Vergleichen","Compare plays six beeps at 8, 12, 16, 25, 33 and 50 %. Pick the loudest one as maximum drive, so that volume 100 really is the loudest this buzzer can do. The pitch slider only applies to the four simple sounds; melodies have their own notes.":"Vergleichen spielt sechs Pieptöne mit 8, 12, 16, 25, 33 und 50 %. Nimm den lautesten als maximale Ansteuerung, dann ist Lautstärke 100 wirklich das Lauteste, was dieser Buzzer kann. Die Tonhöhe gilt nur für die vier einfachen Töne, Melodien haben ihre eigene.","Project and updates":"Projekt und Updates","Off":"Aus","Short":"Kurz","Double":"Doppelt","Triple":"Dreifach","Falling":"Fallend","Happy":"Fröhlich","Sad":"Traurig","Chime":"Glocke","Alarm":"Alarm","Fanfare":"Fanfare","Custom melody":"Eigene Melodie","Bridge ready":"Bridge bereit","Scanner connected":"Scanner verbunden","Error":"Fehler","Scan not delivered":"Scan nicht zugestellt","WiFi or broker lost":"WLAN oder Broker weg","Back online":"Wieder online","Plays once after power-up, when the scanner and the broker are both there.":"Spielt einmal nach dem Einschalten, wenn Scanner und Broker da sind.","Each time the scanner wakes up and connects. Can get annoying.":"Jedes Mal, wenn der Scanner aufwacht und sich verbindet. Kann nerven.","The backend reports an error (for example a rejected scan).":"Das Backend meldet einen Fehler (zum Beispiel ein abgelehnter Scan).","A scan could not be sent (no WiFi or MQTT).":"Ein Scan konnte nicht gesendet werden (kein WLAN oder MQTT).","After about 15 seconds without a broker connection.":"Nach etwa 15 Sekunden ohne Verbindung zum Broker.","The connection is back after it was lost.":"Die Verbindung ist nach einem Ausfall wieder da.",
 'Overview':'Übersicht','Buzzer sound':'Buzzer-Ton','Buzzer on':'Buzzer an','It only sounds for errors. The scanner confirms a good scan by itself.':'Er piept nur bei Fehlern. Einen guten Scan bestätigt der Scanner selbst.','Error sound':'Fehlerton','Short':'Kurz','Double':'Doppelt','Triple':'Dreifach','Falling':'Absteigend','Volume':'Lautstärke','Quiet':'Leise','Medium':'Mittel','Loud':'Laut','Pitch':'Tonhöhe','Also beep when a scan cannot be delivered (no WiFi or MQTT)':'Auch piepen, wenn ein Scan nicht zugestellt werden kann (kein WLAN oder MQTT)','Listen':'Anhören','Listen plays right away, without saving.':'Anhören spielt sofort, ohne zu speichern.','Log':'Log','Settings':'Einstellungen','Scanner':'Scanner','Scans since start':'Scans seit Start','Address':'Adresse','Reconnects':'Verbindungsabbrüche','Device':'Gerät','Running for':'Läuft seit','Free memory':'Freier Speicher','Firmware':'Firmware','Setup hotspot':'Einrichtungs-WLAN','Try it':'Ausprobieren','Plays on the pins that are saved.':'Nutzt die gespeicherten Pins.','Beep':'Piepton','Red':'Rot','Green':'Grün','Blue':'Blau',
 'Nothing yet. Scans and connection changes show up here.':'Noch nichts. Scans und Verbindungswechsel erscheinen hier.','Only the last 40 events are kept, in memory, and they are gone after a restart.':'Es werden nur die letzten 40 Ereignisse im Speicher gehalten; nach einem Neustart sind sie weg.',
@@ -292,6 +295,7 @@ function dur(s){if(s<60)return s+' '+tr('s');if(s<3600)return Math.floor(s/60)+'
 function ago(s){return s<5?tr('now'):dur(s)+' '+tr('ago');}
 function setdot(id,c){$(id).className='dot '+c;}
 function render(s){
+ if(!UP.v){UP.v=s.version;UP.chip=s.chip;checkUpd();}
  $('info').textContent=s.id+' · '+s.chip+' · '+s.version;
  const c=s.scanner;
  if(c.state==1){setdot('sd','ok');$('ss').textContent=tr('connected');$('ssub').textContent='';}
@@ -340,6 +344,37 @@ const SND=['Off','Short','Double','Triple','Falling','Happy','Sad','Chime','Alar
 const EVS=['Bridge ready','Scanner connected','Error','Scan not delivered','WiFi or broker lost','Back online'];
 const EVH=['Plays once after power-up, when the scanner and the broker are both there.','Each time the scanner wakes up and connects. Can get annoying.','The backend reports an error (for example a rejected scan).','A scan could not be sent (no WiFi or MQTT).','After about 15 seconds without a broker connection.','The connection is back after it was lost.'];
 (function(){let h='';EVS.forEach((e,i)=>{h+='<div class="row"><div><label data-i="'+e+'"></label><select id="s'+i+'">'+SND.map((n,k)=>'<option value="'+k+'" data-i="'+n+'"></option>').join('')+'</select></div><div style="flex:0 0 auto"><label>&nbsp;</label><button class="s" onclick="fb(this,()=>t(\'beep\',null,'+i+'))" aria-label="Play">&#9654;</button></div></div><div class="mut" data-i="'+EVH[i]+'"></div>';});$('evs').innerHTML=h;})();
+
+const UP={v:'',chip:'',latest:'',busy:false};
+const PAGES='https://relax81.github.io/printlog-scanbridge/';
+async function checkUpd(){
+ $('upd').textContent=tr('checking...');
+ try{const r=await fetch(PAGES+'manifest.json',{cache:'no-store'});const m=await r.json();UP.latest=String(m.version||'');
+  const same=UP.latest&&(UP.v.startsWith(UP.latest)||UP.latest.startsWith(UP.v));
+  if(!UP.latest){throw 0;}
+  $('upd').textContent=same?tr('up to date'):tr('new version')+' '+UP.latest;
+  $('updb').classList.toggle('hide',same);
+ }catch(e){$('upd').textContent=tr('cannot check (no internet?)');$('updb').classList.add('hide');}
+}
+async function doUpd(){
+ if(UP.busy||!confirm(tr('Install the new firmware now? The bridge restarts and is offline for about a minute. Your settings are kept.')))return;
+ UP.busy=true;$('updgo').disabled=true;const pr=$('updp');
+ try{
+  pr.textContent=tr('downloading...');
+  const r=await fetch(PAGES+'firmware/'+UP.chip.replace('-','')+'-ota.bin',{cache:'no-store'});
+  if(!r.ok)throw tr('download failed');
+  const len=+r.headers.get('content-length')||0;const rd=r.body.getReader();const parts=[];let got=0;
+  for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;if(len)pr.textContent=tr('downloading...')+' '+Math.round(got*100/len)+' %';}
+  pr.textContent=tr('sending to the bridge...');
+  const u=await fetch('/api/update',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:new Blob(parts)});
+  const j=await u.json().catch(()=>({}));
+  if(!u.ok||!j.ok)throw tr('The bridge refused it')+(j.error?': '+j.error:'');
+  pr.textContent=tr('Installed. The bridge restarts, this page reloads when it is back.');
+  for(let i=0;i<60;i++){await new Promise(z=>setTimeout(z,3000));try{const s=await (await fetch('/api/status',{cache:'no-store'})).json();if(s.version!==UP.v){location.reload();return;}}catch(e){}}
+  pr.textContent=tr('No answer yet. If the bridge does not come back, it returns to the old version by itself.');
+ }catch(e){pr.textContent=tr('Update failed')+': '+(e&&e.message||e);}
+ UP.busy=false;$('updgo').disabled=false;
+}
 function beepNow(){t('beep',null,'now');}
 async function t(what,color,ev){try{const body={what,color,freq:+$('bfreq').value,vol:+$('bvol').value,max:+$('bmax').value,rtttl:$('rtttl').value};
  if(what=='beep'){body.sound=ev===-1?-1:ev===10?10:ev==='now'?(+$('s2').value||1):+$('s'+ev).value;if(body.sound==0&&ev!==-1)return true;}

@@ -16,6 +16,24 @@ serving http://192.0.2.5:41337/scanbridge.bin
 back up: d72961f  (was 112a6a4)
 ```
 
+## From the setup page
+
+The Overview shows *Update: up to date* or *new version abc1234* (it compares
+the running build with the project's GitHub Pages, so the browser needs
+internet, the bridge does not). *Update now* makes the browser download
+`firmware/<chip>-ota.bin` from Pages and post it to the bridge (`/api/update`),
+which writes it to the idle slot. The bridge needs no TLS and no internet.
+The same rules apply as for the other update path: the setup page password
+and same-origin check, a refusal of anything that is not scanbridge firmware
+for this chip, the scan queue is drained before the restart, and the new image
+only stays if it reaches the broker. Settings are kept (the update does not
+touch the settings partition). The version shown also changes for
+documentation-only commits.
+
+The first build that has this button must be flashed once through the
+[web flasher](https://relax81.github.io/printlog-scanbridge/) (without
+*Erase*); after that it works from the page.
+
 ## A bad update undoes itself
 
 Two things have to be true before the device keeps a new image, and neither is
