@@ -8,11 +8,12 @@ Every 20 s the device publishes the same line its heartbeat logs:
 
 ```json
 {"id":"scanbridge-a1b2c3","uptime_ms":860843,
- "ble":"ble=up itvl=15.00ms scans=33 bat=61% links=4 wait=210ms setup=700ms",
+ "ble":"ble=up itvl=15.00ms rssi=-58 scans=33 bat=61% links=4 wait=210ms setup=700ms",
  "wifi":"wifi=up rssi=-43 ch=153 drops=0 roams=0",
  "mqtt":"mqtt=up sent=33 queued=0 verdicts=25 avg=161ms",
  "ota":"ota=idle",
  "battery_pct":61,
+ "scanner_rssi":-58,
  "bridge_mv":3964,"bridge_bat":"ok",
  "verdicts":25,"verdict_avg_ms":161}
 ```

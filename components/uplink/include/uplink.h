@@ -143,5 +143,5 @@ uint32_t uplink_queued(void);
  * so a consumer never mistakes "no reading" for "flat".
  */
 void uplink_publish_health(const char *ble, const char *net,
-                           const char *ota, int battery_pct, int bridge_mv,
-                           const char *bridge_bat);
+                           const char *ota, int battery_pct, int scanner_rssi,
+                           int bridge_mv, const char *bridge_bat);

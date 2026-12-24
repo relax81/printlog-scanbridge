@@ -614,6 +614,7 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddNumberToObject(c, "state", st.scanner_state);
     cJSON_AddNumberToObject(c, "seen_s", st.scanner_seen_s);
     cJSON_AddNumberToObject(c, "battery", st.battery_pct);
+    cJSON_AddNumberToObject(c, "rssi", st.rssi_dbm);
     cJSON_AddNumberToObject(c, "scans", st.scans);
     return send_json(req, o);
 }

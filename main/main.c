@@ -683,6 +683,8 @@ static void setup_status(portal_status_t *out)
     out->mqtt_queued = uplink_queued();
     ble_scanner_info(&out->scanner_state, &out->scanner_seen_s, &out->scans);
     out->battery_pct = bat;
+    out->rssi_dbm = 0;
+    ble_scanner_rssi(&out->rssi_dbm);
 }
 
 static const portal_callbacks_t s_portal_cb = {
@@ -778,9 +780,11 @@ static void heartbeat_task(void *arg)
          * cable attached, and this device is meant to run without one. */
         int bat = -1;
         ble_scanner_battery(&bat, NULL);
+        int rssi = 0;
+        ble_scanner_rssi(&rssi);
         int vbat = battery_read_mv();
         ESP_LOGI(TAG, "alive: %s | %s | %s | %s | vbat=%dmV", ble, net, up, ota, vbat);
-        uplink_publish_health(ble, net, ota, bat, vbat, battery_status());
+        uplink_publish_health(ble, net, ota, bat, rssi, vbat, battery_status());
     }
 }
 

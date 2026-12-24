@@ -915,8 +915,8 @@ uint32_t uplink_queued(void)
 }
 
 void uplink_publish_health(const char *ble, const char *net,
-                           const char *ota, int battery_pct, int bridge_mv,
-                           const char *bridge_bat)
+                           const char *ota, int battery_pct, int scanner_rssi,
+                           int bridge_mv, const char *bridge_bat)
 {
     if (!s_enabled || !s_up) {
         return;   /* nothing to publish it over; the next sample will do */
@@ -938,6 +938,10 @@ void uplink_publish_health(const char *ble, const char *net,
      * one, it needs json_escape() above. */
     char bat[12] = "null";   /* "null", or 0-100; sized for any int so -Wformat-truncation is satisfied */
     char brd[12] = "null";
+    char rs[12] = "null";   /* the scanner's Bluetooth signal in dBm, last known */
+    if (scanner_rssi < 0) {
+        snprintf(rs, sizeof(rs), "%d", scanner_rssi);
+    }
     if (battery_pct >= 0) {
         snprintf(bat, sizeof(bat), "%d", battery_pct);
     }
@@ -947,11 +951,11 @@ void uplink_publish_health(const char *ble, const char *net,
     int n = snprintf(buf, sizeof(buf),
                      "{\"id\":\"%s\",\"uptime_ms\":%llu,"
                      "\"ble\":\"%s\",\"wifi\":\"%s\",\"mqtt\":\"%s\","
-                     "\"ota\":\"%s\",\"battery_pct\":%s,\"bridge_mv\":%s,"
+                     "\"ota\":\"%s\",\"battery_pct\":%s,\"scanner_rssi\":%s,\"bridge_mv\":%s,"
                      "\"bridge_bat\":\"%s\","
                      "\"verdicts\":%" PRIu32 ",\"verdict_avg_ms\":%" PRIu32 "}",
                      s_id, (unsigned long long)(esp_timer_get_time() / 1000),
-                     ble ? ble : "", net ? net : "", mqtt, ota ? ota : "", bat, brd,
+                     ble ? ble : "", net ? net : "", mqtt, ota ? ota : "", bat, rs, brd,
                      bridge_bat ? bridge_bat : "",
                      s_verdicts, avg);
     if (n <= 0 || (size_t)n >= sizeof(buf)) {

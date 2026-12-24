@@ -23,6 +23,7 @@ typedef struct {
     int      scanner_state;   /* 0 never found, 1 connected, 2 asleep or away */
     int      scanner_seen_s;  /* seconds since last seen, -1 never */
     int      battery_pct;     /* the scanner's, -1 unknown */
+    int      rssi_dbm;        /* Bluetooth link, 0 unknown (last value while asleep) */
     uint32_t scans;           /* since boot */
 } portal_status_t;
 
