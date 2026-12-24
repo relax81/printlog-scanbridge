@@ -23,6 +23,8 @@ web pages, not an attacker on your network). Forgot it? Hold BOOT for 10
 seconds: the password is cleared and the board restarts. Without a password,
 changes from other web pages are refused (JSON only, same origin).
 
+The Overview shows the scanner (battery and Bluetooth signal strength, the last value while it sleeps), WiFi, broker, the device and its firmware version.
+
 The page speaks English and German. It follows the browser language until you
 press the DE | EN button (the choice is remembered in the browser). The
 *Scanner settings* tile on the Overview sets the scanner's beep volume and

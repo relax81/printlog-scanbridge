@@ -17,18 +17,16 @@ it publishes every scan as JSON to a topic you choose and shows whatever colour
 a reply on another topic asks for. Home Assistant, Node-RED, a `mosquitto_sub`
 one-liner, an inventory or a checkout desk work the same way.
 
-[![Overview](docs/images/uebersicht-light.png#gh-light-mode-only)](docs/images/uebersicht-light.png)
-[![Overview](docs/images/uebersicht-dark.png#gh-dark-mode-only)](docs/images/uebersicht-dark.png)
-[![Codes tab](docs/images/scanner-codes-light.png#gh-light-mode-only)](docs/images/scanner-codes-light.png)
-[![Codes tab](docs/images/scanner-codes-dark.png#gh-dark-mode-only)](docs/images/scanner-codes-dark.png)
+[![Overview](docs/images/uebersicht-dark.png)](docs/images/uebersicht-dark.png)
+[![Codes tab](docs/images/scanner-codes-dark.png)](docs/images/scanner-codes-dark.png)
 
-*The setup page the bridge serves on your network (example data; click to enlarge). More: [log](docs/images/log-light.png), [settings on a phone](docs/images/settings-light.png).*
+*The setup page the bridge serves on your network (example data; click to enlarge). More: [log](docs/images/log-dark.png), [settings on a phone](docs/images/settings-dark.png).*
 
 ## What you get
 
 - **Flash from the browser, set up on the device.** WiFi, broker, MQTT topic,
   pins, LED and buzzer are set on the board's own page, never in code.
-- **Live status page**: scanner (with battery), WiFi, broker, a log of scans;
+- **Live status page**: scanner (battery, Bluetooth signal), WiFi, broker, a log of scans;
   English and German, light and dark.
 - **Update from the page**: one button installs the newest version over WiFi, settings stay. Versions: [CHANGELOG.md](CHANGELOG.md).
 - **Feedback at the scanner**: status LED and an optional piezo buzzer with melodies per event.
@@ -36,7 +34,7 @@ one-liner, an inventory or a checkout desk work the same way.
   time, plus the NETUM C750's setting barcodes to scan from the screen
   ([printable sheets](docs/scanner-codes/): [EN](docs/scanner-codes/netum-c750-codes-en.pdf),
   [DE](docs/scanner-codes/netum-c750-codes-de.pdf)).
-- **Updates keep your settings**, over USB or MQTT.
+- **Updates keep your settings**, from the page, over USB or over MQTT.
 
 ## Quick start
 
