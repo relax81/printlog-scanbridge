@@ -20,7 +20,7 @@ typedef struct {
     uint16_t on_ms;
     uint16_t off_ms;
     uint8_t  count;
-    uint8_t  duty;       /* of 255 */
+    uint16_t duty;       /* of 1023 (10 bit) */
     bool     falling;    /* each repeat 20% lower than the one before */
 } beep_t;
 
@@ -80,7 +80,7 @@ void buzzer_init(void)
 
     ledc_timer_config_t t = {
         .speed_mode = LEDC_LOW_SPEED_MODE,
-        .duty_resolution = LEDC_TIMER_8_BIT,
+        .duty_resolution = LEDC_TIMER_10_BIT,
         .timer_num = LEDC_TIMER_0,
         .freq_hz = 2000,
         .clk_cfg = LEDC_AUTO_CLK,
@@ -108,11 +108,21 @@ void buzzer_init(void)
     ESP_LOGI(TAG, "buzzer on GPIO%d", BUZZER_GPIO);
 }
 
-/* Volume on a passive piezo is the PWM duty: 50% is loudest, below that it
- * gets quieter. Three coarse steps are all anyone can tell apart. */
-static uint8_t duty_for(int vol)
+/* Volume is the PWM duty, set on the setup page as 1..100. The slider is
+ * squared so its lower half covers the small duties finely: 100 = 50 % duty
+ * (512 of 1023), 50 = 12.5 %, 10 = 0.5 %. How loud a given duty is depends on
+ * the buzzer and its circuit and is not monotonic in general (a coil buzzer
+ * with a flyback diode reacts to the harmonics, not just the duty), which is
+ * why the page lets you listen while you move the slider. */
+static uint16_t duty_for(int vol)
 {
-    return vol <= 0 ? 40 : (vol == 1 ? 85 : 128);
+    if (vol < 1) {
+        vol = 1;
+    } else if (vol > 100) {
+        vol = 100;
+    }
+    int d = 512 * vol * vol / 10000;
+    return (uint16_t)(d < 1 ? 1 : d);
 }
 
 static bool queue_pattern(int pattern, int freq, int vol)

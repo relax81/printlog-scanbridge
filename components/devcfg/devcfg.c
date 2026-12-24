@@ -26,7 +26,7 @@ void devcfg_defaults(devcfg_t *c)
     c->buzzer_on = true;
     c->buzzer_pattern = 2;
     c->buzzer_freq = 1000;
-    c->buzzer_vol = 2;
+    c->buzzer_vol = 100;
     c->buzzer_undelivered = true;
     c->led_mode = 1;
     c->led_bright = 100;
@@ -81,7 +81,18 @@ void devcfg_load(void)
     get_int(h, "led", &s_cfg.led_gpio);
     get_int(h, "bpat", &s_cfg.buzzer_pattern);
     get_int(h, "bfreq", &s_cfg.buzzer_freq);
-    get_int(h, "bvol", &s_cfg.buzzer_vol);
+    {
+        int32_t pv, ov;
+        if (nvs_get_i32(h, "bvp", &pv) == ESP_OK) {
+            s_cfg.buzzer_vol = (int)pv;
+        } else if (nvs_get_i32(h, "bvol", &ov) == ESP_OK) {
+            /* Older firmware stored three levels; carry them over. */
+            s_cfg.buzzer_vol = ov <= 0 ? 20 : (ov == 1 ? 50 : 100);
+        }
+        if (s_cfg.buzzer_vol < 1 || s_cfg.buzzer_vol > 100) {
+            s_cfg.buzzer_vol = 100;
+        }
+    }
     v = s_cfg.buzzer_on; get_int(h, "bon", &v); s_cfg.buzzer_on = v != 0;
     v = s_cfg.buzzer_undelivered; get_int(h, "bund", &v); s_cfg.buzzer_undelivered = v != 0;
     get_int(h, "led2", &s_cfg.led2_gpio);
@@ -124,8 +135,8 @@ bool devcfg_save(const devcfg_t *c)
             }
         }
     }
-    if (c->buzzer_pattern < 0 || c->buzzer_pattern > 3 || c->buzzer_vol < 0 ||
-        c->buzzer_vol > 2 || c->led_mode < 0 || c->led_mode > 2 ||
+    if (c->buzzer_pattern < 0 || c->buzzer_pattern > 3 || c->buzzer_vol < 1 ||
+        c->buzzer_vol > 100 || c->led_mode < 0 || c->led_mode > 2 ||
         c->led_bright < 5 || c->led_bright > 100 || c->buzzer_freq < 200 || c->buzzer_freq > 8000) {
         return false;
     }
@@ -162,7 +173,7 @@ bool devcfg_save(const devcfg_t *c)
         nvs_set_i32(h, "led", c->led_gpio) == ESP_OK &&
         nvs_set_i32(h, "bpat", c->buzzer_pattern) == ESP_OK &&
         nvs_set_i32(h, "bfreq", c->buzzer_freq) == ESP_OK &&
-        nvs_set_i32(h, "bvol", c->buzzer_vol) == ESP_OK &&
+        nvs_set_i32(h, "bvp", c->buzzer_vol) == ESP_OK &&
         nvs_set_i32(h, "bon", c->buzzer_on) == ESP_OK &&
         nvs_set_i32(h, "bund", c->buzzer_undelivered) == ESP_OK &&
         nvs_set_i32(h, "led2", c->led2_gpio) == ESP_OK &&
