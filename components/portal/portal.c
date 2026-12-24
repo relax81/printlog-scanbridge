@@ -570,6 +570,16 @@ static esp_err_t h_post_config(httpd_req_t *req)
     }
     cJSON_Delete(in);
 
+    /* The Filametrics key is only kept while the page has a password: anyone on
+     * the network could otherwise replace or misuse the saved key. Removing the
+     * password therefore needs the key removed in the same save. */
+    if (c.fm_key[0] != 0 && c.ui_pass[0] == 0) {
+        cJSON_AddBoolToObject(out, "ok", false);
+        cJSON_AddStringToObject(out, "error",
+            "set a page password (Settings) to keep a Filametrics key; to remove the password, remove the key first");
+        return send_json(req, out);
+    }
+
     if (devcfg_save(&c)) {
         cJSON_AddBoolToObject(out, "ok", true);
         esp_err_t e = send_json(req, out);
@@ -636,6 +646,8 @@ static esp_err_t h_status(httpd_req_t *req)
         cJSON_AddBoolToObject(fm, "live", devcfg()->fm_live);
         cJSON_AddNumberToObject(fm, "queued", st.fm_queued);
         cJSON_AddNumberToObject(fm, "wait_s", st.fm_wait_s);
+        cJSON_AddBoolToObject(fm, "paused", st.fm_paused);
+        cJSON_AddBoolToObject(fm, "need_pass", devcfg()->fm_key[0] != 0 && devcfg()->ui_pass[0] == 0);
     }
     cJSON *m = cJSON_AddObjectToObject(o, "mqtt");
     cJSON_AddBoolToObject(m, "configured", devcfg()->mqtt_uri[0] != 0);

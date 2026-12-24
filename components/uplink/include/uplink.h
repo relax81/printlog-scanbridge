@@ -37,6 +37,7 @@ typedef struct {
     uint32_t sustain_ms;   /* hold after blinking; 0 = until the next scan */
     bool     pulse;        /* blink continuously; sustain_ms is then the duration */
     uint16_t period_ms;    /* one full on/off cycle of a pulse, 200..5000; 0 = default */
+    char     reason[64];   /* optional "reason" from the verdict, shown in the log only */
 } uplink_feedback_t;
 
 /*

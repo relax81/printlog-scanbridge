@@ -235,6 +235,7 @@ static int64_t  s_fb_end_us;
 static volatile bool s_latched;
 
 static void refresh_ready_led(void);
+static bool fm_rewait(void);
 
 static void fb_step(void *arg)
 {
@@ -247,7 +248,9 @@ static void fb_step(void *arg)
             if (left <= 0) {
                 s_fb_pulse = false;
                 s_latched = false;
-                refresh_ready_led();
+                if (!fm_rewait()) {
+                    refresh_ready_led();
+                }
                 return;
             }
             if ((uint64_t)left < next) {
@@ -278,9 +281,12 @@ static void fb_step(void *arg)
         return;
     }
 
-    /* Done. Back to whatever the link state says. */
+    /* Done. Back to whatever the link state says -- or, in Filametrics mode with
+     * a roll still held, back to the violet "waiting for the place". */
     s_latched = false;
-    refresh_ready_led();
+    if (!fm_rewait()) {
+        refresh_ready_led();
+    }
 }
 
 static void feedback_show(const uplink_feedback_t *fb)
@@ -499,6 +505,23 @@ static void refresh_ready_led(void)
     }
 }
 
+/* After any error light, a roll that is still held shows violet again for the
+ * time that is left. */
+static bool fm_rewait(void)
+{
+    if (!s_fm) {
+        return false;
+    }
+    int left = fmmode_wait_left_s();
+    if (left <= 0) {
+        return false;
+    }
+    uplink_feedback_t fb = { .r = 60, .g = 0, .b = 120, .blink = 0,
+                             .sustain_ms = (uint32_t)left * 1000 };
+    feedback_show(&fb);
+    return true;
+}
+
 static void fm_light(uint8_t r, uint8_t g, uint8_t b, uint8_t blink, uint32_t sustain_ms,
                      bool pulse)
 {
@@ -674,8 +697,9 @@ static void on_feedback(const uplink_feedback_t *fb)
 {
     ESP_LOGI(TAG, "verdict: #%02x%02x%02x blink=%u sustain=%" PRIu32 "ms",
              fb->r, fb->g, fb->b, fb->blink, fb->sustain_ms);
-    portal_event(fb->r > fb->g ? PORTAL_EV_ERROR : PORTAL_EV_OK, "answer: %s",
-                 fb->r > fb->g ? "rejected" : (fb->g > fb->r ? "accepted" : "shown"));
+    portal_event(fb->r > fb->g ? PORTAL_EV_ERROR : PORTAL_EV_OK, "answer: %s%s%s",
+                 fb->r > fb->g ? "rejected" : (fb->g > fb->r ? "accepted" : "shown"),
+                 fb->reason[0] ? ": " : "", fb->reason);
     feedback_show(fb);
 }
 
@@ -840,6 +864,7 @@ static void setup_status(portal_status_t *out)
     out->fm_mode = s_fm;
     out->fm_queued = fmclient_queued();
     out->fm_wait_s = fmmode_wait_left_s();
+    out->fm_paused = fmclient_paused();
     ble_scanner_info(&out->scanner_state, &out->scanner_seen_s, &out->scans);
     out->battery_pct = bat;
     out->rssi_dbm = 0;

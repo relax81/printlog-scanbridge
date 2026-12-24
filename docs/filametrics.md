@@ -23,11 +23,11 @@ Every step has its own sound under Settings, Sounds (section Filametrics mode). 
 
 ## Queue
 
-Up to 8 bookings are kept in flash and survive a power cut. Retries back off from 5 s to 5 min. Refused bookings (unknown item, full printer) are dropped with the reason in the log. A rejected key or the free plan parks the queue until fixed. The Connection tab lists waiting bookings with retry and discard.
+Up to 8 bookings are kept in flash and survive a power cut. Retries back off from 5 s to 5 min. Refused bookings (unknown item, full printer) are dropped with the reason in the log. A rejected key or the free plan parks the queue until fixed; the Overview card and the Connection tab then say "queue stopped". The Connection tab lists waiting bookings with retry and discard.
 
 ## API key
 
-Stored on the bridge, write-only: never shown again. Certificates are always verified. Set a page password under Settings. Writing needs the Pro plan. Start in dry run: everything is looked up, nothing is moved.
+Stored on the bridge, write-only: never shown again. Certificates are always verified. A key is only kept while a page password is set (Settings): saving a key without one is refused, and removing the password needs the key removed first. A key found without a password is not used and the Overview shows "password needed". Writing needs the Pro plan. Start in dry run: everything is looked up, nothing is moved.
 
 ## Limits
 

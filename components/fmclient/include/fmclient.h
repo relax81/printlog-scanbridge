@@ -64,6 +64,7 @@ bool fmclient_resolve(const char *qr_uuid, fm_code_t *out, fmc_result_t *err);
 bool fmclient_book(fm_kind_t item_kind, const char *item_id, const char *place_id);
 
 int  fmclient_queued(void);
+bool fmclient_paused(void);          /* head of the queue is parked: key, plan or password */
 int  fmclient_list(fmc_entry_t *out, int max);
 void fmclient_discard(int index);       /* -1 = all */
 void fmclient_retry_now(void);          /* un-park and try again right away */

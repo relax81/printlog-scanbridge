@@ -489,6 +489,17 @@ static bool parse_hex_colour(const char *s, uint8_t *r, uint8_t *g, uint8_t *b)
 static void parse_feedback(const cJSON *root, uplink_feedback_t *fb)
 {
     uint8_t r, g, b;
+    const cJSON *rs = cJSON_GetObjectItemCaseSensitive(root, "reason");
+    if (cJSON_IsString(rs) && rs->valuestring != NULL) {
+        /* Printable characters only: it ends up in the log and on the setup page. */
+        size_t k = 0;
+        for (const char *p = rs->valuestring; *p != 0 && k < sizeof(fb->reason) - 1; p++) {
+            if ((unsigned char)*p >= 0x20 && *p != 0x7f) {
+                fb->reason[k++] = *p;
+            }
+        }
+        fb->reason[k] = 0;
+    }
     const cJSON *c = cJSON_GetObjectItemCaseSensitive(root, "color");
     if (!cJSON_IsString(c) || !parse_hex_colour(c->valuestring, &r, &g, &b)) {
         /* Leave the amber default in place: a verdict whose colour we cannot

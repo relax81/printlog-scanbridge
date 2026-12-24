@@ -27,6 +27,7 @@ typedef struct {
     uint32_t scans;           /* since boot */
     bool     fm_mode;         /* running in Filametrics mode (else MQTT) */
     int      fm_queued;       /* bookings waiting for Filametrics */
+    bool     fm_paused;       /* queue stopped on a refused key, the free plan or a missing password */
     int      fm_wait_s;       /* seconds left for the place, -1 = none held */
 } portal_status_t;
 
