@@ -2,9 +2,16 @@
 
 Newest first. The number in `VERSION` is the firmware version: new features raise the middle number, fixes the last one. Every change to the firmware raises it (CI checks this); documentation-only changes do not. The setup page shows the entries newer than the running version when an update is available.
 
-## 1.4.5 - 2026-12-24
+## 1.5.1 - 2026-12-24
 
 - Codes tab: new group "Typing speed (dongle on a PC)" with the receiver levels (fast, medium, slow), the matching scanner levels and a code to read the current setting. Only for the 2.4 GHz dongle.
+
+## 1.5.0 - 2026-12-24
+
+- New optional mode: send scans straight to Filametrics instead of MQTT (either one, never both). Scan a roll or spool first, then a storage location or printer; the bridge moves the roll through the Filametrics API. Sounds and LED for every step (roll read, reminder, booked, wrong order, unusable code, time ran out, saved for later, refused), a configurable time window and an optional repeating reminder.
+- Bookings are kept on the bridge, also across a power cut, and retried until Filametrics accepts them. Dry run mode (default) looks everything up but moves nothing. The API key is stored write-only and never shown again; writing needs the Filametrics Pro plan.
+- Setup page: new "Connection" tab with a switch between MQTT and Filametrics API; the settings of the mode that is not active stay saved. The connection test moved there too.
+- The scan log shows the whole scanned code (it was cut at 60 characters).
 
 ## 1.4.4 - 2026-12-24
 

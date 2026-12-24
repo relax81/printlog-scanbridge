@@ -1,0 +1,34 @@
+# Filametrics mode
+
+Contents: [Switching](#switching) · [Scan flow](#scan-flow) · [Labels](#labels) · [Sounds and LED](#sounds-and-led) · [Queue](#queue) · [API key](#api-key) · [Limits](#limits)
+
+## Switching
+
+Setup page, tab **Connection**: choose MQTT or Filametrics API. Either one, never both. The settings of the inactive mode stay saved. Saving restarts the bridge.
+
+## Scan flow
+
+1. Scan a roll or a refillable spool. The bridge waits for the place (default 30 s, 5 to 300 s).
+2. Scan a storage location or printer. The roll is moved (`PATCH /api/filaments/{id}`, `location_id`). Second confirmation sound when it went through.
+
+Errors: a place before a roll, a second roll while one is held (replaces the first, or error sound if that is switched off), an unusable code, a place that does not follow in time (expired sound). An optional reminder beep repeats while the bridge waits.
+
+## Labels
+
+Roll, location and printer labels (`.../qrcodes/<uuid>`) do not say what they are: the bridge asks `GET /api/qr-codes/<uuid>` once and remembers the answer (32 labels, survives restarts). Refillable spool labels (`.../by-resource/spools/<uuid>`) are recognised directly; the spool's roll is looked up. An unknown label while offline gives the error sound.
+
+## Sounds and LED
+
+Every step has its own sound under Settings, Sounds (section Filametrics mode). LED: violet while waiting for the place, yellow while booking, green when done, orange when saved for later, red for problems.
+
+## Queue
+
+Up to 8 bookings are kept in flash and survive a power cut. Retries back off from 5 s to 5 min. Refused bookings (unknown item, full printer) are dropped with the reason in the log. A rejected key or the free plan parks the queue until fixed. The Connection tab lists waiting bookings with retry and discard.
+
+## API key
+
+Stored on the bridge, write-only: never shown again. Certificates are always verified. Set a page password under Settings. Writing needs the Pro plan. Start in dry run: everything is looked up, nothing is moved.
+
+## Limits
+
+One TLS connection at a time (about 25 KB RAM peak, 1 to 3 s per call, see [measurements](measurements.md)). Rate limits of the plan apply (Pro 600/min).

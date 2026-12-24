@@ -13,6 +13,8 @@
 
 #include <stdbool.h>
 
+#define DEVCFG_SND 14   /* sound slots: one per event, see buzzer.h */
+
 typedef struct {
     char wifi_ssid[33];
     char wifi_pass[65];
@@ -28,7 +30,7 @@ typedef struct {
     int  lamp_gpio;      /* plain WiFi lamp LED */
     bool lamp_active_low;
     bool buzzer_on;          /* false = silent, whatever asks for a beep */
-    int  snd[6];             /* sound per event, see buzzer.h (0 = off) */
+    int  snd[DEVCFG_SND];    /* sound per event, see buzzer.h (0 = off) */
     char rtttl[101];         /* custom melody (sound 10), RTTTL text */
     int  buzzer_max;         /* duty percent at volume 100, 5..50 */
     int  buzzer_freq;        /* Hz, 200..8000 */
@@ -36,6 +38,14 @@ typedef struct {
     int  led_mode;       /* 0 always on, 1 only when needed (default), 2 off */
     int  led_bright;     /* status LED brightness, 5..100 percent */
     char ui_pass[65];    /* setup page password; empty = no password */
+    /* Filametrics mode. Everything of the other mode stays stored when the
+     * mode is switched, so switching back needs no re-typing. */
+    int  fm_mode;        /* 0 = MQTT (printlog), 1 = Filametrics API directly */
+    char fm_key[96];     /* Filametrics API key; never shown again after saving */
+    bool fm_live;        /* false = dry run: recognise and look up, do not move */
+    int  fm_window;      /* seconds between the thing and the place, 5..300 */
+    int  fm_remind;      /* seconds between reminder beeps while waiting; 0 = none */
+    bool fm_replace;     /* a second roll replaces the first (else: complain) */
 } devcfg_t;
 
 /* Reads NVS over the compiled-in defaults. Call once, after nvs_flash_init(). */
