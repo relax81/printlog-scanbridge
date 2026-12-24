@@ -25,6 +25,9 @@ typedef struct {
     int      battery_pct;     /* the scanner's, -1 unknown */
     int      rssi_dbm;        /* Bluetooth link, 0 unknown (last value while asleep) */
     uint32_t scans;           /* since boot */
+    bool     fm_mode;         /* running in Filametrics mode (else MQTT) */
+    int      fm_queued;       /* bookings waiting for Filametrics */
+    int      fm_wait_s;       /* seconds left for the place, -1 = none held */
 } portal_status_t;
 
 enum { PORTAL_EV_INFO, PORTAL_EV_SCAN, PORTAL_EV_OK, PORTAL_EV_WARN, PORTAL_EV_ERROR };

@@ -29,6 +29,7 @@
 
 #include "battery.h"
 #include "devcfg.h"
+#include "fmmode.h"
 #include "portal.h"
 #include "ble_scanner.h"
 #include "netlink.h"
@@ -418,6 +419,8 @@ static volatile bool s_scanner_up;
  * not a fault. Once it has been connected since boot, asleep counts as fine. */
 static volatile bool s_scanner_seen;
 static volatile bool s_uplink_up;
+/* Filametrics mode (see fmmode.h): scans are handled here, not sent to MQTT. */
+static bool s_fm;
 /* An update in flight ends in a reboot, so the device cannot promise an answer
  * to anything scanned now. Amber is the honest colour for that -- it already
  * means "cannot answer", and this is one more reason to be unable to. */
@@ -438,6 +441,17 @@ static int s_down_ticks;
 static void led_problem_tick(void *arg)
 {
     (void)arg;
+    if (s_fm) {
+        /* No broker here: "ready" means the network is up. */
+        bool up = netlink_is_up();
+        if (up != s_uplink_up) {
+            s_uplink_up = up;
+            if (up) {
+                updater_mark_valid();       /* the rollback gate, as MQTT up is in the other mode */
+            }
+            refresh_ready_led();
+        }
+    }
     if (!s_uplink_up && !s_updating) {
         if (++s_down_ticks == 3 && !s_netlost_played) {      /* ~15 s */
             s_netlost_played = true;
@@ -485,6 +499,79 @@ static void refresh_ready_led(void)
     }
 }
 
+static void fm_light(uint8_t r, uint8_t g, uint8_t b, uint8_t blink, uint32_t sustain_ms,
+                     bool pulse)
+{
+    uplink_feedback_t fb = { .r = r, .g = g, .b = b, .blink = blink,
+                             .sustain_ms = sustain_ms, .pulse = pulse,
+                             .period_ms = pulse ? 700 : 0 };
+    feedback_show(&fb);
+}
+
+/* Runs on the scan, timer or booking task. Sound and light for each event: the
+ * scanner already confirms every read, so a good read is silent by default and
+ * the sounds are for what the scanner cannot know. */
+static void on_fm_event(fmm_event_t ev, const char *text, const fmc_result_t *r,
+                        unsigned window_ms)
+{
+    int type = PORTAL_EV_INFO;
+    switch (ev) {
+    case FMM_READING:
+        fm_light(0, 40, 50, 0, 1500, false);
+        break;
+    case FMM_ITEM:
+    case FMM_REPLACED:
+        type = PORTAL_EV_OK;
+        buzzer_event(BEV_ITEM);
+        fm_light(60, 0, 120, 1, window_ms, false);          /* violet: waiting for the place */
+        break;
+    case FMM_BOOKING:
+        fm_light(70, 50, 0, 0, 30000, true);                /* yellow, pulsing: working */
+        break;
+    case FMM_REMIND:
+        buzzer_event(BEV_REMIND);
+        return;
+    case FMM_EXPIRED:
+        type = PORTAL_EV_WARN;
+        buzzer_event(BEV_EXPIRED);
+        fm_light(90, 0, 0, 0, 2000, false);
+        break;
+    case FMM_ORDER:
+        type = PORTAL_EV_ERROR;
+        buzzer_event(BEV_ORDER);
+        fm_light(90, 0, 0, 3, 2500, false);
+        break;
+    case FMM_WRONG:
+    case FMM_SECOND:
+        type = PORTAL_EV_ERROR;
+        buzzer_event(ev == FMM_WRONG ? BEV_WRONG : BEV_ORDER);
+        fm_light(90, 0, 0, 3, 2500, false);
+        break;
+    case FMM_LOOKUP_FAILED:
+        type = PORTAL_EV_ERROR;
+        buzzer_event(BEV_APIERR);
+        fm_light(90, 0, 0, 3, 4000, false);
+        break;
+    case FMM_RESULT:
+        if (r != NULL && r->ok) {
+            type = PORTAL_EV_OK;
+            buzzer_event(BEV_DONE);                         /* the second confirmation */
+            fm_light(0, 70, 0, 2, 3000, false);
+        } else if (r != NULL && r->queued && strcmp(r->reason, "auth") != 0 &&
+                   strcmp(r->reason, "pro") != 0) {
+            type = PORTAL_EV_WARN;
+            buzzer_event(BEV_QUEUED);                       /* saved, will be retried */
+            fm_light(70, 30, 0, 0, 3000, false);
+        } else {
+            type = PORTAL_EV_ERROR;
+            buzzer_event(BEV_APIERR);
+            fm_light(90, 0, 0, 3, 0, false);                /* stays red until the next scan */
+        }
+        break;
+    }
+    portal_event(type, "%s", text);
+}
+
 static void on_scan(const char *code, size_t len)
 {
     /* A new scan clears the previous answer: the operator has moved on to the
@@ -502,6 +589,18 @@ static void on_scan(const char *code, size_t len)
      * parks it until the next beacon. */
     netlink_boost();
 
+    if (s_fm) {
+        LED_SCAN();
+        if (fmmode_scan(code, len)) {
+            portal_event(PORTAL_EV_SCAN, "%.120s", code);
+        } else {
+            portal_event(PORTAL_EV_ERROR, "scan dropped: busy, scan it again");
+            LED_LOST();
+            buzzer_event(BEV_UNDELIVERED);
+        }
+        return;
+    }
+
     /*
      * Three outcomes, three colours, because this device owes an answer for
      * every scan rather than merely recording it.
@@ -513,7 +612,7 @@ static void on_scan(const char *code, size_t len)
      * send someone to look at the network. Red says it is gone entirely.
      */
     uplink_result_t res = uplink_publish_scan(code, len);
-    portal_event(PORTAL_EV_SCAN, "%s%.60s", res == UPLINK_SENT ? "" :
+    portal_event(PORTAL_EV_SCAN, "%s%.120s", res == UPLINK_SENT ? "" :
                  res == UPLINK_HELD ? "(held, no link) " : "(LOST) ", code);
     switch (res) {
     case UPLINK_SENT:
@@ -738,6 +837,9 @@ static void setup_status(portal_status_t *out)
     ble_scanner_battery(&bat, NULL);
     out->mqtt_up = s_uplink_up;
     out->mqtt_queued = uplink_queued();
+    out->fm_mode = s_fm;
+    out->fm_queued = fmclient_queued();
+    out->fm_wait_s = fmmode_wait_left_s();
     ble_scanner_info(&out->scanner_state, &out->scanner_seen_s, &out->scans);
     out->battery_pct = bat;
     out->rssi_dbm = 0;
@@ -886,7 +988,16 @@ void app_main(void)
         open_setup("no WiFi configured");
     }
     xTaskCreate(setup_task, "setup", 3072, NULL, 1, NULL);
-    uplink_start(&s_uplink_cb);
+    s_fm = devcfg()->fm_mode == 1;
+    if (s_fm) {
+        /* Filametrics instead of MQTT, never both: the MQTT client stays off,
+         * which also frees its memory for the TLS connection. Everything stored
+         * for MQTT is kept for when the mode is switched back. */
+        const fmm_callbacks_t fcb = { .on_event = on_fm_event };
+        fmmode_start(&fcb);
+    } else {
+        uplink_start(&s_uplink_cb);
+    }
 
     BaseType_t ok = xTaskCreate(heartbeat_task, "heartbeat", 3072, NULL, 1,
                                 NULL);

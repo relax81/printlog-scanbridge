@@ -20,6 +20,7 @@
 #include "lwip/sockets.h"
 #include "mbedtls/base64.h"
 #include "apitest.h"
+#include "fmclient.h"
 #include "netlink.h"
 #include "updater.h"
 #include "sdkconfig.h"
@@ -48,7 +49,7 @@ static esp_timer_handle_t   s_restart_timer;
 /* event log */
 
 #define LOG_N      40
-#define LOG_TEXT   96
+#define LOG_TEXT   160
 
 typedef struct {
     int64_t us;
@@ -300,9 +301,16 @@ static esp_err_t h_get_config(httpd_req_t *req)
     cJSON_AddBoolToObject(o, "lamp_low", c->lamp_active_low);
     cJSON_AddBoolToObject(o, "ui_pass_set", c->ui_pass[0] != 0);
     cJSON_AddBoolToObject(o, "buzzer_on", c->buzzer_on);
+    /* Filametrics mode. The key itself is never sent back, not even its end. */
+    cJSON_AddNumberToObject(o, "fm_mode", c->fm_mode);
+    cJSON_AddBoolToObject(o, "fm_key_set", c->fm_key[0] != 0);
+    cJSON_AddBoolToObject(o, "fm_live", c->fm_live);
+    cJSON_AddNumberToObject(o, "fm_window", c->fm_window);
+    cJSON_AddNumberToObject(o, "fm_remind", c->fm_remind);
+    cJSON_AddBoolToObject(o, "fm_replace", c->fm_replace);
     {
         cJSON *snd = cJSON_AddArrayToObject(o, "snd");
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < DEVCFG_SND; i++) {
             cJSON_AddItemToArray(snd, cJSON_CreateNumber(c->snd[i]));
         }
     }
@@ -528,7 +536,7 @@ static esp_err_t h_post_config(httpd_req_t *req)
     take_bool(in, "buzzer_on", &c.buzzer_on);
     {
         const cJSON *snd = cJSON_GetObjectItemCaseSensitive(in, "snd");
-        for (int i = 0; i < 6 && cJSON_IsArray(snd); i++) {
+        for (int i = 0; i < DEVCFG_SND && cJSON_IsArray(snd); i++) {
             const cJSON *e = cJSON_GetArrayItem(snd, i);
             if (cJSON_IsNumber(e)) {
                 c.snd[i] = (int)e->valuedouble;
@@ -536,6 +544,19 @@ static esp_err_t h_post_config(httpd_req_t *req)
         }
     }
     take_str(in, "rtttl", c.rtttl, sizeof(c.rtttl));
+    take_int(in, "fm_mode", &c.fm_mode);
+    take_int(in, "fm_window", &c.fm_window);
+    take_int(in, "fm_remind", &c.fm_remind);
+    take_bool(in, "fm_live", &c.fm_live);
+    take_bool(in, "fm_replace", &c.fm_replace);
+    take_str(in, "fm_key", c.fm_key, sizeof(c.fm_key));   /* the page sends it only when typed */
+    {
+        bool clear = false;
+        take_bool(in, "fm_key_clear", &clear);
+        if (clear) {
+            c.fm_key[0] = 0;
+        }
+    }
     take_int(in, "buzzer_max", &c.buzzer_max);
     take_int(in, "buzzer_freq", &c.buzzer_freq);
     take_int(in, "buzzer_vol", &c.buzzer_vol);
@@ -557,8 +578,8 @@ static esp_err_t h_post_config(httpd_req_t *req)
     }
     cJSON_AddBoolToObject(out, "ok", false);
     cJSON_AddStringToObject(out, "error",
-        "check the pins (each used once, -1 to 48), the MQTT topic (no spaces, + or #) and the MQTT address "
-        "(mqtt://host:1883)");
+        "check the pins (each used once, -1 to 48), the MQTT topic (no spaces, + or #), the MQTT address "
+        "(mqtt://host:1883), and the Filametrics key (no spaces) and times");
     return send_json(req, out);
 }
 
@@ -608,6 +629,14 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddNumberToObject(w, "drops", drops);
     cJSON_AddNumberToObject(w, "roams", roams);
 
+    cJSON_AddNumberToObject(o, "mode", st.fm_mode ? 1 : 0);
+    {
+        cJSON *fm = cJSON_AddObjectToObject(o, "fm");
+        cJSON_AddBoolToObject(fm, "key_set", devcfg()->fm_key[0] != 0);
+        cJSON_AddBoolToObject(fm, "live", devcfg()->fm_live);
+        cJSON_AddNumberToObject(fm, "queued", st.fm_queued);
+        cJSON_AddNumberToObject(fm, "wait_s", st.fm_wait_s);
+    }
     cJSON *m = cJSON_AddObjectToObject(o, "mqtt");
     cJSON_AddBoolToObject(m, "configured", devcfg()->mqtt_uri[0] != 0);
     cJSON_AddBoolToObject(m, "up", st.mqtt_up);
@@ -858,6 +887,56 @@ static esp_err_t h_apitest_get(httpd_req_t *req)
     return send_json(req, o);
 }
 
+static esp_err_t h_fm_get(httpd_req_t *req)
+{
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
+    fmc_entry_t e[8];
+    int n = fmclient_list(e, 8);
+    cJSON *o = cJSON_CreateObject();
+    cJSON *a = cJSON_AddArrayToObject(o, "queue");
+    for (int i = 0; i < n; i++) {
+        cJSON *x = cJSON_CreateObject();
+        char k[2] = { e[i].kind, 0 };
+        cJSON_AddStringToObject(x, "kind", k);
+        cJSON_AddStringToObject(x, "item", e[i].item);
+        cJSON_AddStringToObject(x, "place", e[i].place);
+        cJSON_AddNumberToObject(x, "tries", e[i].tries);
+        cJSON_AddBoolToObject(x, "parked", e[i].parked);
+        cJSON_AddStringToObject(x, "last", e[i].last);
+        cJSON_AddNumberToObject(x, "age_s", (double)e[i].age_s);
+        cJSON_AddItemToArray(a, x);
+    }
+    return send_json(req, o);
+}
+
+static esp_err_t h_fm_post(httpd_req_t *req)
+{
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
+    cJSON *in = read_body(req);
+    char cmd[16] = "";
+    int idx = -1;
+    if (in != NULL) {
+        take_str(in, "cmd", cmd, sizeof(cmd));
+        take_int(in, "index", &idx);
+        cJSON_Delete(in);
+    }
+    bool ok = true;
+    if (strcmp(cmd, "retry") == 0) {
+        fmclient_retry_now();
+    } else if (strcmp(cmd, "discard") == 0) {
+        fmclient_discard(idx);
+    } else {
+        ok = false;
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "ok", ok);
+    return send_json(req, o);
+}
+
 static void register_uri(const char *uri, httpd_method_t m,
                          esp_err_t (*fn)(httpd_req_t *))
 {
@@ -903,7 +982,7 @@ void portal_init(const portal_callbacks_t *cb)
 
     httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
     hc.stack_size = 6144;
-    hc.max_uri_handlers = 14;
+    hc.max_uri_handlers = 16;
     hc.lru_purge_enable = true;
     if (httpd_start(&s_httpd, &hc) != ESP_OK) {
         ESP_LOGE(TAG, "http server failed to start");
@@ -921,6 +1000,8 @@ void portal_init(const portal_callbacks_t *cb)
     register_uri("/api/scanner", HTTP_POST, h_scanner_post);
     register_uri("/api/update", HTTP_POST, h_update);
     register_uri("/api/reset", HTTP_POST, h_reset);
+    register_uri("/api/fm", HTTP_GET, h_fm_get);
+    register_uri("/api/fm", HTTP_POST, h_fm_post);
     register_uri("/api/apitest", HTTP_POST, h_apitest_post);
     register_uri("/api/apitest", HTTP_GET, h_apitest_get);
     httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, h_redirect);

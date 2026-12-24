@@ -28,6 +28,8 @@ jobs:
             echo "::error::The firmware changed but VERSION was not raised (see CHANGELOG.md)"
             exit 1
           fi
+      - name: Host tests (scan sequence)
+        run: gcc -Wall -Wextra -Werror -I components/fmflow/include tests/host/test_fmflow.c components/fmflow/fmflow.c -o /tmp/t && /tmp/t
       - name: Check the changelog
         run: python3 tools/release_info.py > /dev/null
       # The running version is VERSION plus the last commit that changed the

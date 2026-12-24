@@ -38,6 +38,7 @@ button.okf{background:var(--ok)!important;color:#fff!important;border-color:var(
 .sw{display:flex;align-items:center;gap:.7rem;margin:.9rem 0;color:var(--fg);font-size:.95rem;cursor:pointer}.sw input{position:absolute;opacity:0;width:0;height:0}.sw .tg{flex:none;width:2.7rem;height:1.5rem;border-radius:1rem;background:var(--off);position:relative;transition:background .2s}.sw .tg::after{content:"";position:absolute;top:.2rem;left:.2rem;width:1.1rem;height:1.1rem;border-radius:50%;background:#fff;transition:left .2s}.sw input:checked+.tg{background:var(--ok)}.sw input:checked+.tg::after{left:1.4rem}.sw input:focus-visible+.tg{outline:2px solid var(--acc);outline-offset:2px}
 .hide{display:none}header{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem}#lang{margin:0;padding:.3rem .7rem;background:var(--card);color:var(--fg);border:1px solid var(--line);font-size:.85rem}
 .bc{background:#fff;border-radius:8px;padding:.4rem;display:inline-block;max-width:100%;overflow:hidden}.bc svg{display:block;max-width:none}
+.mode{flex:1;text-align:left;padding:.8rem 1rem;margin:0}.mode small{display:block;font-size:.8rem;opacity:.8;margin-top:.15rem}.mode.on{background:var(--acc);color:#fff}.warnbox{border-color:var(--warn);margin:.6rem 0}
 .code{font-family:ui-monospace,monospace;font-weight:600}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(10.5rem,1fr));gap:.6rem}
 .tile{display:block;text-align:left;width:auto;margin:0;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:.6rem .7rem}
@@ -50,7 +51,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
 #cmodal .warn{color:var(--bad);font-size:.85rem;margin:.5rem 0;max-width:22rem}
 </style></head><body>
 <header><div><h1>scanbridge</h1><small id="info"></small></div><button id="lang" type="button" onclick="setLang(L=='de'?'en':'de')" aria-label="Language">DE | EN</button></header>
-<nav><button id="t-ov" class="on" data-i="Overview" onclick="tab('ov')"></button><button id="t-lg" data-i="Log" onclick="tab('lg')"></button><button id="t-co" data-i="Codes" onclick="tab('co')"></button><button id="t-se" data-i="Settings" onclick="tab('se')"></button></nav>
+<nav><button id="t-ov" class="on" data-i="Overview" onclick="tab('ov')"></button><button id="t-lg" data-i="Log" onclick="tab('lg')"></button><button id="t-co" data-i="Codes" onclick="tab('co')"></button><button id="t-fm" data-i="Connection" onclick="tab('fm')"></button><button id="t-se" data-i="Settings" onclick="tab('se')"></button></nav>
 <main>
 <div id="msg"></div>
 
@@ -66,6 +67,10 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
   <div class="kv"><span data-i="Reconnects"></span><span id="wdr">-</span></div></div>
  <div class="card"><h3><span class="dot" id="md"></span>MQTT</h3>
   <div class="big" id="ms"></div><div class="mut" id="mq"></div></div>
+ <div class="card hide" id="fmc"><h3><span class="dot" id="fd"></span>Filametrics</h3>
+  <div class="big" id="fs"></div><div class="mut" id="fq"></div>
+  <div class="kv"><span data-i="Moving"></span><span id="fl">-</span></div>
+  <div class="kv"><span data-i="Waiting for the place"></span><span id="fw2">-</span></div></div>
  <div class="card"><h3 data-i="Device"></h3>
   <div class="kv"><span data-i="Running for"></span><span id="up">-</span></div>
   <div class="kv"><span data-i="Free memory"></span><span id="hp">-</span></div>
@@ -86,12 +91,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
   <button class="s" onclick="fb(this,()=>t('led','red'),'ok')" data-i="Red"></button>
   <button class="s" onclick="fb(this,()=>t('led','green'),'ok')" data-i="Green"></button>
   <button class="s" onclick="fb(this,()=>t('led','blue'),'ok')" data-i="Blue"></button></div></div>
- <div class="card"><h3 data-i="Filametrics connection test"></h3>
-  <div class="mut" data-i="Measures what a direct connection to the Filametrics API would cost this bridge: memory, time for the secure connection, answer time. It only reads (usage), changes nothing and stores nothing. The key is optional and not saved. Run it with the scanner connected and MQTT up, then send the result to whoever is planning the feature."></div>
-  <label data-i="API key (optional, not saved)"></label><input id="apik" type="password" autocomplete="off" autocapitalize="off" placeholder="ak_...">
-  <label data-i="Test host (empty = api.myfilametrics.com)"></label><input id="apih" autocapitalize="off" autocomplete="off" placeholder="api.github.com">
-  <div class="tryrow"><button class="s" id="apib" onclick="runApi()" data-i="Run test"></button></div>
-  <pre id="apio" class="mut" style="white-space:pre-wrap;word-break:break-all"></pre></div>
+ 
  </div>
 </div></section>
 
@@ -103,18 +103,62 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
 <div id="codes"></div>
 </section>
 
-<section id="p-se" class="hide">
-<h2>WiFi</h2>
-<label data-i="Network name (2.4 GHz)"></label><input id="ssid" autocomplete="off" autocapitalize="off"><div id="nets"></div>
-<button class="s" onclick="fb(this,()=>scan(true),'ok')" data-i="Scan for networks"></button>
-<label><span data-i="Password"></span> <small id="wp"></small></label><input id="wpass" type="password" autocomplete="off" data-ph="leave empty to keep">
+<section id="p-fm" class="hide">
+<h2 data-i="How does the bridge handle scans?"></h2>
+<div class="row" id="modes">
+ <button type="button" class="s mode" id="m0" onclick="setMode(0)">MQTT<small data-i="to printlog or another program"></small></button>
+ <button type="button" class="s mode" id="m1" onclick="setMode(1)">Filametrics API<small data-i="straight to Filametrics"></small></button>
+</div>
+<div class="mut" id="modenote"></div>
+<div class="mut" data-i="Either one or the other, never both. The settings of the mode you are not using stay saved, so you can switch back without typing them again. Switching restarts the bridge."></div>
 
+<div id="fm-mqtt">
 <h2>MQTT</h2>
+
 <label data-i="Broker address"></label><input id="uri" placeholder="mqtt://192.168.1.10:1883" autocapitalize="off">
 <label data-i="Base topic"></label><input id="topic" autocapitalize="off" autocomplete="off">
 <div class="mut" data-i="Scans go to <topic>/scan, answers come from <topic>/verdict. The pre-filled topic is what printlog expects; change it only for other uses. Applies after saving."></div>
 <div class="row"><div><label data-i="User"></label><input id="muser" autocapitalize="off"></div>
 <div><label><span data-i="Password"></span> <small id="mp"></small></label><input id="mpass" type="password" data-ph="leave empty to keep"></div></div>
+
+</div>
+
+<div id="fm-api">
+<h2>Filametrics API</h2>
+<div class="card warnbox"><b data-i="Moving rolls needs the Pro plan"></b>
+<div class="mut" data-i="With a free key the bridge can read but not move anything (it will say so). Create the key in Filametrics under Settings, API Keys."></div></div>
+<label><span data-i="API key"></span> <small id="fmks"></small></label>
+<input id="fmkey" type="password" autocomplete="new-password" autocapitalize="off" data-ph="ak_... (leave empty to keep the saved one)">
+<label class="sw"><input id="fmkclr" type="checkbox"><span class="tg"></span><span data-i="Remove the saved key"></span></label>
+<div class="mut" data-i="The key is stored on the bridge and never shown again, not even its end. Anyone who can open this page could still replace it, so set a page password under Settings."></div>
+
+<h2 data-i="What the bridge does"></h2>
+<div class="row"><div><label data-i="Moving"></label><select id="fmlive"><option value="0" data-i="Dry run: recognise and look up, move nothing"></option><option value="1" data-i="Live: move the rolls"></option></select></div></div>
+<div class="row"><div><label data-i="Time between roll and place (seconds)"></label><input id="fmwin" type="number" min="5" max="300" step="5"></div>
+<div><label data-i="Reminder beep every (seconds, 0 = off)"></label><input id="fmrem" type="number" min="0" max="120" step="1"></div></div>
+<div class="mut" data-i="Scan the roll or spool first, then the storage location or printer. If the place does not follow within the time, the roll is forgotten and the expired sound plays. The reminder repeats while the bridge waits for the place."></div>
+<label class="sw"><input id="fmrepl" type="checkbox"><span class="tg"></span><span data-i="A second roll replaces the first"></span></label>
+<div class="mut" data-i="Off: scanning another roll while one is held gives the error sound instead."></div>
+<div class="mut" data-i="Sounds for each step are set under Settings, Sounds. Every roll that is booked is kept until Filametrics has accepted it, also across a power cut."></div>
+
+<h2 data-i="Bookings waiting"></h2>
+<div class="card" id="fmqc"><div class="mut" id="fmq0" data-i="Nothing waiting."></div><ul class="log" id="fmq"></ul>
+<div class="tryrow"><button class="s" onclick="fb(this,()=>fmq('retry',-1),'ok')" data-i="Try again now"></button><button class="s" onclick="if(confirm(tr('Throw away all waiting bookings?')))fb(this,()=>fmq('discard',-1),'ok')" data-i="Discard all"></button></div></div>
+<div class="card" style="margin-top:.8rem"><h3 data-i="Filametrics connection test"></h3>
+  <div class="mut" data-i="Measures what a direct connection to the Filametrics API would cost this bridge: memory, time for the secure connection, answer time. It only reads (usage), changes nothing and stores nothing. Leave the key empty to test with the saved one. A typed key is not saved. Run it with the scanner connected."></div>
+  <label data-i="API key (empty = the saved one)"></label><input id="apik" type="password" autocomplete="off" autocapitalize="off" placeholder="ak_...">
+  <label data-i="Test host (empty = api.myfilametrics.com)"></label><input id="apih" autocapitalize="off" autocomplete="off" placeholder="api.github.com">
+  <div class="tryrow"><button class="s" id="apib" onclick="runApi()" data-i="Run test"></button></div>
+  <pre id="apio" class="mut" style="white-space:pre-wrap;word-break:break-all"></pre></div>
+</div>
+<p><button onclick="fb(this,save,'ok')" data-i="Save and restart"></button></p>
+</section>
+
+<section id="p-se" class="hide">
+<h2>WiFi</h2>
+<label data-i="Network name (2.4 GHz)"></label><input id="ssid" autocomplete="off" autocapitalize="off"><div id="nets"></div>
+<button class="s" onclick="fb(this,()=>scan(true),'ok')" data-i="Scan for networks"></button>
+<label><span data-i="Password"></span> <small id="wp"></small></label><input id="wpass" type="password" autocomplete="off" data-ph="leave empty to keep">
 
 <h2 data-i="Status LED behaviour"></h2>
 <div class="row"><div><label data-i="Mode"></label><select id="lmode"><option value="1" data-i="Only when needed"></option><option value="0" data-i="Always on"></option><option value="2" data-i="Off"></option></select></div>
@@ -160,9 +204,10 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
 <script>
 const $=i=>document.getElementById(i);
 const D={de:{
+"Connection": "Verbindung", "How does the bridge handle scans?": "Wie verarbeitet die Bridge Scans?", "to printlog or another program": "an printlog oder ein anderes Programm", "straight to Filametrics": "direkt zu Filametrics", "Either one or the other, never both. The settings of the mode you are not using stay saved, so you can switch back without typing them again. Switching restarts the bridge.": "Entweder das eine oder das andere, nie beides. Die Einstellungen der Betriebsart, die du gerade nicht nutzt, bleiben gespeichert, du kannst also zurückwechseln, ohne sie neu einzutippen. Beim Umschalten startet die Bridge neu.", "Active now.": "Gerade aktiv.", "Selected, but not active yet: press Save and restart.": "Ausgewählt, aber noch nicht aktiv: „Speichern und neu starten“ drücken.", "Moving rolls needs the Pro plan": "Zum Verschieben braucht Filametrics den Pro-Tarif", "With a free key the bridge can read but not move anything (it will say so). Create the key in Filametrics under Settings, API Keys.": "Mit einem kostenlosen Schlüssel kann die Bridge nur lesen, nichts verschieben (sie meldet das). Den Schlüssel legst du in Filametrics unter Einstellungen, API-Schlüssel an.", "API key": "API-Schlüssel", "ak_... (leave empty to keep the saved one)": "ak_... (leer lassen, um den gespeicherten zu behalten)", "Remove the saved key": "Gespeicherten Schlüssel entfernen", "The key is stored on the bridge and never shown again, not even its end. Anyone who can open this page could still replace it, so set a page password under Settings.": "Der Schlüssel liegt auf der Bridge und wird nie wieder angezeigt, auch nicht sein Ende. Wer diese Seite öffnen kann, könnte ihn aber ersetzen, setze deshalb unter Einstellungen ein Seitenpasswort.", "What the bridge does": "Was die Bridge tut", "Moving": "Verschieben", "Dry run: recognise and look up, move nothing": "Probelauf: erkennen und nachschlagen, nichts verschieben", "Live: move the rolls": "Scharf: Rollen verschieben", "Time between roll and place (seconds)": "Zeit zwischen Rolle und Ort (Sekunden)", "Reminder beep every (seconds, 0 = off)": "Erinnerungston alle (Sekunden, 0 = aus)", "Scan the roll or spool first, then the storage location or printer. If the place does not follow within the time, the roll is forgotten and the expired sound plays. The reminder repeats while the bridge waits for the place.": "Erst die Rolle oder Spule scannen, dann den Lagerort oder Drucker. Folgt der Ort nicht in der Zeit, wird die Rolle vergessen und der Ablauf-Ton spielt. Die Erinnerung wiederholt sich, solange die Bridge auf den Ort wartet.", "A second roll replaces the first": "Eine zweite Rolle ersetzt die erste", "Off: scanning another roll while one is held gives the error sound instead.": "Aus: Eine weitere Rolle, während eine gehalten wird, löst stattdessen den Fehlerton aus.", "Sounds for each step are set under Settings, Sounds. Every roll that is booked is kept until Filametrics has accepted it, also across a power cut.": "Die Töne für jeden Schritt stellst du unter Einstellungen, Sounds ein. Jede Buchung bleibt gespeichert, bis Filametrics sie angenommen hat, auch über einen Stromausfall hinweg.", "Bookings waiting": "Wartende Buchungen", "Nothing waiting.": "Nichts wartet.", "Try again now": "Jetzt nochmal versuchen", "Discard all": "Alle verwerfen", "Throw away all waiting bookings?": "Alle wartenden Buchungen verwerfen?", "Discard": "Verwerfen", "spool": "Spule", "roll": "Rolle", "paused": "pausiert", "no connection": "keine Verbindung", "clock not set": "Uhrzeit nicht gesetzt", "too many requests": "zu viele Anfragen", "Filametrics did not answer": "Filametrics antwortet nicht", "key refused": "Schlüssel abgelehnt", "needs the Pro plan": "braucht den Pro-Tarif", "Waiting for the place": "Wartet auf den Ort", "no key yet": "noch kein Schlüssel", "ready": "bereit", "no network": "kein Netz", "bookings waiting": "Buchungen warten", "none waiting": "nichts wartet", "live": "scharf", "dry run": "Probelauf", "(none yet)": "(noch keiner)", "API key (empty = the saved one)": "API-Schlüssel (leer = der gespeicherte)", "Leave the key empty to test with the saved one. A typed key is not saved. Run it with the scanner connected.": "Schlüssel leer lassen, um mit dem gespeicherten zu testen. Ein eingetippter Schlüssel wird nicht gespeichert. Mit verbundenem Scanner starten.", "Filametrics mode": "Filametrics-Modus", "Roll or spool read": "Rolle oder Spule gelesen", "Reminder: place still missing": "Erinnerung: Ort fehlt noch", "Booked at Filametrics": "Bei Filametrics gebucht", "Place scanned before a roll": "Ort vor einer Rolle gescannt", "Code not usable": "Code nicht verwendbar", "Time ran out": "Zeit abgelaufen", "Booking saved for later": "Buchung für später gemerkt", "Filametrics refused": "Filametrics hat abgelehnt", "Filametrics mode. The scanner already beeps for every read, so this is off by default.": "Filametrics-Modus. Der Scanner piept schon bei jedem Lesen, deshalb ist das standardmäßig aus.", "Filametrics mode. Repeats while the bridge waits for the place; set the interval under Connection.": "Filametrics-Modus. Wiederholt sich, solange die Bridge auf den Ort wartet; das Intervall stellst du unter Verbindung ein.", "Filametrics mode. The second confirmation: the move went through.": "Filametrics-Modus. Die zweite Bestätigung: Das Verschieben hat geklappt.", "Filametrics mode. A storage location or printer came first.": "Filametrics-Modus. Ein Lagerort oder Drucker kam zuerst.", "Filametrics mode. Not a Filametrics label, or one that is not a roll, spool, location or printer.": "Filametrics-Modus. Kein Filametrics-Etikett oder keines für Rolle, Spule, Lagerort oder Drucker.", "Filametrics mode. The place did not follow in time.": "Filametrics-Modus. Der Ort kam nicht rechtzeitig.", "Filametrics mode. No connection right now: the booking is kept and tried again.": "Filametrics-Modus. Gerade keine Verbindung: Die Buchung bleibt gespeichert und wird wiederholt.", "Filametrics mode. Wrong key, free plan, or Filametrics rejected the booking.": "Filametrics-Modus. Falscher Schlüssel, kostenloser Tarif oder Filametrics hat die Buchung abgelehnt.",
 "Do not unplug the bridge until this page reloads.":"Strom nicht trennen, bis diese Seite neu geladen hat.",
 "restarting...":"startet neu...","checking and installing...":"wird geprüft und installiert...","Done, now running":"Fertig, läuft jetzt","connection lost":"Verbindung verloren","Done":"Fertig",
-"Filametrics connection test": "Filametrics-Verbindungstest", "Measures what a direct connection to the Filametrics API would cost this bridge: memory, time for the secure connection, answer time. It only reads (usage), changes nothing and stores nothing. The key is optional and not saved. Run it with the scanner connected and MQTT up, then send the result to whoever is planning the feature.": "Misst, was eine direkte Verbindung zur Filametrics-API die Bridge kosten würde: Speicher, Zeit für die gesicherte Verbindung, Antwortzeit. Es wird nur gelesen (Nutzung), nichts geändert und nichts gespeichert. Der Schlüssel ist optional und wird nicht gespeichert. Mit verbundenem Scanner und laufendem MQTT starten und das Ergebnis weitergeben.", "API key (optional, not saved)": "API-Schlüssel (optional, wird nicht gespeichert)", "Run test": "Test starten", "Test running...": "Test läuft...", "Test could not start.": "Test konnte nicht starten.",
+"Filametrics connection test": "Filametrics-Verbindungstest", "Measures what a direct connection to the Filametrics API would cost this bridge: memory, time for the secure connection, answer time. It only reads (usage), changes nothing and stores nothing. Leave the key empty to test with the saved one. A typed key is not saved. Run it with the scanner connected.": "Misst, was eine direkte Verbindung zur Filametrics-API die Bridge kosten würde: Speicher, Zeit für die gesicherte Verbindung, Antwortzeit. Es wird nur gelesen (Nutzung), nichts geändert und nichts gespeichert. Der Schlüssel ist optional und wird nicht gespeichert. Mit verbundenem Scanner und laufendem MQTT starten und das Ergebnis weitergeben.", "API key (optional, not saved)": "API-Schlüssel (optional, wird nicht gespeichert)", "Run test": "Test starten", "Test running...": "Test läuft...", "Test could not start.": "Test konnte nicht starten.",
 "LEDs on it (strip)":"LEDs daran (Streifen)","All LEDs of a strip show the same as the status LED. Each can draw up to 60 mA at full white: a long strip needs its own 5 V supply, and the USB port of a PC only carries a few LEDs at moderate brightness (use the brightness slider).":"Alle LEDs eines Streifens zeigen dasselbe wie die Status-LED. Jede kann bei vollem Weiß bis zu 60 mA ziehen: Ein langer Streifen braucht ein eigenes 5-V-Netzteil, der USB-Port eines PCs trägt nur wenige LEDs bei mäßiger Helligkeit (Helligkeitsregler nutzen).",
 "Signal":"Signal","last value":"Letzter Wert",
 "available":"verfügbar","What's new":"Was ist neu",
@@ -188,7 +233,7 @@ function applyLang(){
  $('lang').textContent=L=='de'?'DE | en':'de | EN';
  buildCodes();
 }
-function setLang(l){L=l;try{localStorage.setItem('sb_lang',l);}catch(e){}applyLang();if($('p-ov')&&cur!='se'&&cur!='co')poll();else if(cur=='se')load();}
+function setLang(l){L=l;try{localStorage.setItem('sb_lang',l);}catch(e){}applyLang();if($('p-ov')&&cur!='se'&&cur!='co'&&cur!='fm')poll();else if(cur=='se'||cur=='fm')load();}
 // Code 128 (set B) as SVG, drawn in the browser so the ESP only stores text
 const C128='212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112'.split(' ');
 function bc128(txt,m){m=m||2;
@@ -312,7 +357,7 @@ async function fb(btn,fn){
  setTimeout(()=>{btn.textContent=old;btn.classList.remove('okf','errf');},1500);
 }
 let cur='ov',timer=null;
-function tab(n){cur=n;for(const k of['ov','lg','co','se']){$('p-'+k).classList.toggle('hide',k!=n);$('t-'+k).classList.toggle('on',k==n);}poll();}
+function tab(n){cur=n;if(n=='fm')fmqLoad();for(const k of['ov','lg','co','fm','se']){$('p-'+k).classList.toggle('hide',k!=n);$('t-'+k).classList.toggle('on',k==n);}poll();}
 function dur(s){if(s<60)return s+' '+tr('s');if(s<3600)return Math.floor(s/60)+' '+tr('min');return Math.floor(s/3600)+' '+tr('h')+' '+Math.floor(s%3600/60)+' '+tr('min');}
 function ago(s){return s<5?tr('now'):dur(s)+' '+tr('ago');}
 function setdot(id,c){$(id).className='dot '+c;}
@@ -334,6 +379,11 @@ function render(s){
   [...$('wbars').children].forEach((b,i)=>b.classList.toggle('f',i<n));}
  else{setdot('wd',w.configured?'bad':'warn');$('ws').textContent=w.configured?tr('not connected'):tr('No WiFi set up');$('wq').textContent='';$('wip').textContent='-';[...$('wbars').children].forEach(b=>b.classList.remove('f'));}
  $('wdr').textContent=w.drops;
+ FMACT=s.mode;$('info').textContent+=' · '+(s.mode?'Filametrics API':'MQTT');
+ $('md').parentNode.parentNode.classList.toggle('hide',!!s.mode);$('fmc').classList.toggle('hide',!s.mode);
+ if(s.mode){const f=s.fm;setdot('fd',!f.key_set?'warn':w.up?'ok':'bad');$('fs').textContent=!f.key_set?tr('no key yet'):w.up?tr('ready'):tr('no network');
+  $('fq').textContent=f.queued?f.queued+' '+tr('bookings waiting'):tr('none waiting');$('fl').textContent=f.live?tr('live'):tr('dry run');
+  $('fw2').textContent=f.wait_s>=0?f.wait_s+' '+tr('s'):'-';}
  const m=s.mqtt;
  if(!m.configured){setdot('md','warn');$('ms').textContent=tr('not set up');$('mq').textContent='';}
  else if(m.up){setdot('md','ok');$('ms').textContent=tr('connected');$('mq').textContent=m.queued?m.queued+' '+tr('scans waiting'):tr('none waiting');}
@@ -364,9 +414,9 @@ async function poll(){
  if(cur=='ov'||cur=='lg')timer=setTimeout(poll,cur=='lg'?2500:3000);
 }
 const SND=['Off','Short','Double','Triple','Falling','Happy','Sad','Chime','Alarm','Fanfare','Custom melody'];
-const EVS=['Bridge ready','Scanner connected','Error','Scan not delivered','WiFi or broker lost','Back online'];
-const EVH=['Plays once after power-up, when the scanner and the broker are both there.','Each time the scanner wakes up and connects. Can get annoying.','The backend reports an error (for example a rejected scan).','A scan could not be sent (no WiFi or MQTT).','After about 15 seconds without a broker connection.','The connection is back after it was lost.'];
-(function(){let h='';EVS.forEach((e,i)=>{h+='<div class="row"><div><label data-i="'+e+'"></label><select id="s'+i+'">'+SND.map((n,k)=>'<option value="'+k+'" data-i="'+n+'"></option>').join('')+'</select></div><div style="flex:0 0 auto"><label>&nbsp;</label><button class="s" onclick="fb(this,()=>t(\'beep\',null,'+i+'))" aria-label="Play">&#9654;</button></div></div><div class="mut" data-i="'+EVH[i]+'"></div>';});$('evs').innerHTML=h;})();
+const EVS=['Bridge ready','Scanner connected','Error','Scan not delivered','WiFi or broker lost','Back online','Roll or spool read','Reminder: place still missing','Booked at Filametrics','Place scanned before a roll','Code not usable','Time ran out','Booking saved for later','Filametrics refused'];
+const EVH=['Plays once after power-up, when the scanner and the broker are both there.','Each time the scanner wakes up and connects. Can get annoying.','The backend reports an error (for example a rejected scan).','A scan could not be sent (no WiFi or MQTT).','After about 15 seconds without a broker connection.','The connection is back after it was lost.','Filametrics mode. The scanner already beeps for every read, so this is off by default.','Filametrics mode. Repeats while the bridge waits for the place; set the interval under Connection.','Filametrics mode. The second confirmation: the move went through.','Filametrics mode. A storage location or printer came first.','Filametrics mode. Not a Filametrics label, or one that is not a roll, spool, location or printer.','Filametrics mode. The place did not follow in time.','Filametrics mode. No connection right now: the booking is kept and tried again.','Filametrics mode. Wrong key, free plan, or Filametrics rejected the booking.'];
+(function(){let h='';EVS.forEach((e,i)=>{if(i==6)h+='<h4 style="margin:1rem 0 .2rem" data-i="Filametrics mode"></h4>';h+='<div class="row"><div><label data-i="'+e+'"></label><select id="s'+i+'">'+SND.map((n,k)=>'<option value="'+k+'" data-i="'+n+'"></option>').join('')+'</select></div><div style="flex:0 0 auto"><label>&nbsp;</label><button class="s" onclick="fb(this,()=>t(\'beep\',null,'+i+'))" aria-label="Play">&#9654;</button></div></div><div class="mut" data-i="'+EVH[i]+'"></div>';});$('evs').innerHTML=h;})();
 
 const UP={v:'',chip:'',latest:'',busy:false};
 const PAGES='https://relax81.github.io/printlog-scanbridge/';
@@ -415,6 +465,17 @@ async function doUpd(){
  }catch(e){$('updbar').classList.add('hide');$('updw').classList.add('hide');$('updp').textContent=tr('Update failed')+': '+(e&&e.message||e);}
  UP.busy=false;$('updgo').disabled=false;
 }
+let FMSEL=0,FMACT=0;
+function setMode(m){FMSEL=m;$('m0').classList.toggle('on',m==0);$('m1').classList.toggle('on',m==1);
+ $('fm-mqtt').classList.toggle('hide',m!=0);$('fm-api').classList.toggle('hide',m!=1);
+ $('modenote').textContent=m==FMACT?tr('Active now.'):tr('Selected, but not active yet: press Save and restart.');}
+async function fmq(cmd,i){const r=await post('/api/fm',{cmd:cmd,index:i});fmqLoad();return r.ok!==false;}
+async function fmqLoad(){try{const r=await j('/api/fm');const u=$('fmq');u.textContent='';$('fmq0').classList.toggle('hide',r.queue.length>0);
+ r.queue.forEach((q,i)=>{const li=document.createElement('li');const t=document.createElement('span');t.className='t1';
+  const why={net:'no connection',time:'clock not set',rate:'too many requests',server:'Filametrics did not answer',auth:'key refused',pro:'needs the Pro plan'}[q.last]||q.last;
+  t.textContent=(q.kind=='s'?tr('spool'):tr('roll'))+' '+q.item+' → '+q.place+(q.last?' · '+tr(why):'')+(q.parked?' · '+tr('paused'):'');
+  const b=document.createElement('button');b.className='s';b.type='button';b.style.margin='0 0 0 auto';b.textContent='✕';b.setAttribute('aria-label',tr('Discard'));b.onclick=()=>fmq('discard',i);
+  li.appendChild(t);li.appendChild(b);u.appendChild(li);});}catch(e){}}
 async function runApi(){const b=$('apib'),o=$('apio');b.disabled=true;o.textContent=tr('Test running...');
  try{const r=await post('/api/apitest',{key:$('apik').value.trim(),host:$('apih').value.trim(),runs:2});$('apik').value='';if(!r.ok){o.textContent=tr('Test could not start.');b.disabled=false;return;}
  for(let i=0;i<60;i++){await new Promise(z=>setTimeout(z,1500));const g=await j('/api/apitest');if(g.state==2){o.textContent=JSON.stringify(g.result,null,1);break;}}
@@ -431,6 +492,8 @@ async function load(){
  $('wp').textContent=c.wifi_pass_set?tr('(one is saved)'):'';$('mp').textContent=c.mqtt_pass_set?tr('(one is saved)'):'';
  $('bon').checked=c.buzzer_on;c.snd.forEach((v,i)=>$('s'+i).value=v);$('rtttl').value=c.rtttl;$('bmax').value=c.buzzer_max;$('bvol').value=c.buzzer_vol;$('bvv').textContent=c.buzzer_vol;$('bfreq').value=c.buzzer_freq;$('bfv').textContent=c.buzzer_freq+' Hz';
  $('upw').textContent=c.ui_pass_set?tr('(set)'):tr('(none)');
+ $('fmlive').value=c.fm_live?1:0;$('fmwin').value=c.fm_window;$('fmrem').value=c.fm_remind;$('fmrepl').checked=c.fm_replace;$('fmks').textContent=c.fm_key_set?tr('(one is saved)'):tr('(none yet)');$('fmkey').value='';$('fmkclr').checked=false;
+ FMACT=c.fm_mode;setMode(c.fm_mode);if(cur=='fm')fmqLoad();
 }
 function render_nets(l){const b=$('nets');b.textContent='';l.forEach(n=>{const e=document.createElement('button');e.type='button';e.textContent=n.ssid;const sm=document.createElement('small');sm.textContent=n.rssi+' dBm';e.appendChild(sm);e.onclick=()=>{$('ssid').value=n.ssid;$('wpass').focus();};b.appendChild(e);});}
 async function scan(fresh){
@@ -447,7 +510,10 @@ async function save(){
  const b={ssid:$('ssid').value,uri:$('uri').value,topic:$('topic').value.trim(),muser:$('muser').value,
   led:+$('led').value,led2:+$('led2').value,led2_count:+$('led2n').value||1,buzzer:+$('buzzer').value,lamp:+$('lamp').value,
   rgb:$('rgb').value==='1',lamp_low:$('low').value==='1',
-  led_mode:+$('lmode').value,led_bright:+$('lbr').value,buzzer_on:$('bon').checked,snd:[0,1,2,3,4,5].map(i=>+$('s'+i).value),rtttl:$('rtttl').value.trim(),buzzer_max:+$('bmax').value,buzzer_vol:+$('bvol').value,buzzer_freq:+$('bfreq').value};
+  led_mode:+$('lmode').value,led_bright:+$('lbr').value,buzzer_on:$('bon').checked,snd:[0,1,2,3,4,5,6,7,8,9,10,11,12,13].map(i=>+$('s'+i).value),rtttl:$('rtttl').value.trim(),buzzer_max:+$('bmax').value,buzzer_vol:+$('bvol').value,buzzer_freq:+$('bfreq').value};
+ b.fm_mode=FMSEL;b.fm_live=$('fmlive').value==='1';b.fm_window=+$('fmwin').value||30;b.fm_remind=+$('fmrem').value||0;b.fm_replace=$('fmrepl').checked;
+ if($('fmkey').value.trim())b.fm_key=$('fmkey').value.trim();
+ if($('fmkclr').checked)b.fm_key_clear=true;
  if($('wpass').value)b.wifi_pass=$('wpass').value;
  if($('mpass').value)b.mqtt_pass=$('mpass').value;
  if($('uipass').value)b.ui_pass=$('uipass').value;
