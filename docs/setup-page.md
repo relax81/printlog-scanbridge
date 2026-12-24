@@ -66,6 +66,10 @@ defaults of a device that has never been configured, and
 on the UART/COM port and defaults the onboard LED to GPIO38).
 
 
+## Tabs
+
+**Overview**, **Log**, **Codes** (printable scanner codes, also the typing-speed codes for the USB dongle on a PC), **Connection** (MQTT or Filametrics API, see [filametrics.md](filametrics.md)) and **Settings**. The MQTT broker fields live in the Connection tab; the WiFi, pins, LEDs, sounds and page password are under Settings.
+
 ## Build-time defaults
 
 ## Updates

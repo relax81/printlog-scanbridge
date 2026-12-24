@@ -19,10 +19,11 @@ one-liner, an inventory or a checkout desk work the same way.
 
 [![Overview](docs/images/uebersicht-dark.png)](docs/images/uebersicht-dark.png)
 [![Codes tab](docs/images/scanner-codes-dark.png)](docs/images/scanner-codes-dark.png)
+[![Connection tab, Filametrics mode](docs/images/verbindung-filametrics-dark.png)](docs/images/verbindung-filametrics-dark.png)
 
 <a href="docs/images/settings-dark.png"><img src="docs/images/settings-dark.png" alt="Settings, sounds per event" width="280"></a>
 
-*The setup page the bridge serves on your network (example data; click to enlarge). Settings shown on a phone. More: [log](docs/images/log-dark.png).*
+*The setup page the bridge serves on your network (example data; click to enlarge). The Connection tab switches between MQTT and Filametrics. Settings shown on a phone. More: [log](docs/images/log-dark.png).*
 
 ## What you get
 
@@ -36,7 +37,7 @@ one-liner, an inventory or a checkout desk work the same way.
   time, plus the NETUM C750's setting barcodes to scan from the screen
   ([printable sheets](docs/scanner-codes/): [EN](docs/scanner-codes/netum-c750-codes-en.pdf),
   [DE](docs/scanner-codes/netum-c750-codes-de.pdf)).
-- **Optional Filametrics mode**: move rolls straight in Filametrics, no MQTT needed ([details](docs/filametrics.md)).
+- **Optional Filametrics mode**: scan a roll, then its place, and the bridge moves it in Filametrics, no MQTT needed. Switch in the *Connection* tab; both modes keep their settings ([details](docs/filametrics.md)).
 - **Updates keep your settings**, from the page, over USB or over MQTT.
 
 ## Quick start

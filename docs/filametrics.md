@@ -4,6 +4,10 @@ Contents: [Switching](#switching) · [Scan flow](#scan-flow) · [Labels](#labels
 
 ## Switching
 
+[![Connection tab, Filametrics mode](images/verbindung-filametrics-dark.png)](images/verbindung-filametrics-dark.png)
+
+The same tab in MQTT mode: [screenshot](images/verbindung-mqtt-dark.png). The Overview then shows a Filametrics tile instead of the MQTT one: [screenshot](images/uebersicht-filametrics-dark.png).
+
 Setup page, tab **Connection**: choose MQTT or Filametrics API. Either one, never both. The settings of the inactive mode stay saved. Saving restarts the bridge.
 
 ## Scan flow
@@ -11,7 +15,7 @@ Setup page, tab **Connection**: choose MQTT or Filametrics API. Either one, neve
 1. Scan a roll or a refillable spool. The bridge waits for the place (default 30 s, 5 to 300 s).
 2. Scan a storage location or printer. The roll is moved (`PATCH /api/filaments/{id}`, `location_id`). Second confirmation sound when it went through.
 
-Errors: a place before a roll, a second roll while one is held (replaces the first, or error sound if that is switched off), an unusable code, a place that does not follow in time (expired sound). An optional reminder beep repeats while the bridge waits.
+Errors: a place before a roll, a printer whose slots are all taken (Filametrics refuses it itself; the log shows `refused: Printer has no available slots for filaments` and the error sound plays), a second roll while one is held (replaces the first, or error sound if that is switched off), an unusable code, a place that does not follow in time (expired sound). An optional reminder beep repeats while the bridge waits.
 
 ## Labels
 
