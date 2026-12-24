@@ -20,7 +20,9 @@ one-liner, an inventory or a checkout desk work the same way.
 [![Overview](docs/images/uebersicht-dark.png)](docs/images/uebersicht-dark.png)
 [![Codes tab](docs/images/scanner-codes-dark.png)](docs/images/scanner-codes-dark.png)
 
-*The setup page the bridge serves on your network (example data; click to enlarge). More: [log](docs/images/log-dark.png), [settings on a phone](docs/images/settings-dark.png).*
+<a href="docs/images/settings-dark.png"><img src="docs/images/settings-dark.png" alt="Settings, sounds per event" width="280"></a>
+
+*The setup page the bridge serves on your network (example data; click to enlarge). Settings shown on a phone. More: [log](docs/images/log-dark.png).*
 
 ## What you get
 
@@ -92,7 +94,7 @@ The reply is a rendering instruction, not a judgement:
 ```
 
 Run only one backend at a time: the device shows whichever reply landed last.
-Health topic, verdict rules and beeps: [docs/mqtt.md](docs/mqtt.md).
+Health topic, verdict rules, beeps and copy-paste examples for LED colour and sounds: [docs/mqtt.md](docs/mqtt.md#copy-paste-examples).
 
 ## Documentation
 

@@ -2,6 +2,10 @@
 
 Newest first. The number in `VERSION` is the firmware version: new features raise the middle number, fixes the last one. Every change to the firmware raises it (CI checks this); documentation-only changes do not. The setup page shows the entries newer than the running version when an update is available.
 
+## 1.1.1 - 2026-12-24
+
+- The sound settings are a collapsible section.
+
 ## 1.1.0 - 2026-12-24
 
 - Bluetooth signal strength of the scanner on the Overview (dBm, last value while it sleeps) and as `scanner_rssi` in the health topic.

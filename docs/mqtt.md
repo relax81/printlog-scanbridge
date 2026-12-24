@@ -101,6 +101,46 @@ page), or an RTTTL string (`name:d=8,o=6,b=180:c,e,g`, at most 100 characters,
 at most 64 notes and 10 seconds). `"beep":"error"` plays whatever the page
 assigns to *Error*.
 
+## Copy-paste examples
+
+`<base>` is the base topic on the setup page, `scanbridge/<id>` by default.
+Everything below is checked against the firmware source; the commands
+themselves have not been run against a device.
+
+**Colour and brightness (the LED).** A verdict can be published at any time:
+it does not need a scan before it and no sequence number (the sequence only
+serves the round-trip timing in the log).
+
+```sh
+# green for 3 s, at 60 % of the colour
+mosquitto_pub -t '<base>/verdict' -m '{"color":"#00ff00","brightness":60,"sustain":3000}'
+# red, blinking twice, then stays red until the next scan
+mosquitto_pub -t '<base>/verdict' -m '{"color":"#ff0000","blink":2}'
+```
+
+Notes: `brightness` (default 40) scales the colour and is then scaled again by
+the brightness slider on the setup page. In LED mode *Off* verdicts stay dark.
+Black is refused and shows amber instead, so there is no "LED off" verdict:
+use `sustain` for a colour that goes away by itself (the LED then returns to
+its normal state). A second WS2812B (setup page, *Pins*) mirrors the first:
+same colour, blinking and brightness, no separate control.
+
+**Sounds.** Either rides on a verdict or goes to the config topic, which needs
+no scan either:
+
+```sh
+mosquitto_pub -t '<base>/config' -m '{"cmd":"beep","beep":"happy"}'
+mosquitto_pub -t '<base>/config' -m '{"cmd":"beep","beep":{"melody":"sad"}}'
+mosquitto_pub -t '<base>/config' -m '{"cmd":"beep","beep":"error"}'      # the sound chosen for Error on the page
+mosquitto_pub -t '<base>/config' -m '{"cmd":"beep","beep":{"melody":"name:d=8,o=6,b=180:c,e,g,2c7"}}'
+mosquitto_pub -t '<base>/config' -m '{"cmd":"beep","beep":{"freq":1000,"on":300,"off":150,"count":3}}'
+mosquitto_pub -t '<base>/verdict' -m '{"color":"#ff0000","beep":"alarm"}'
+```
+
+Melody names: `short`, `double`, `triple`, `falling`, `happy`, `sad`, `chime`,
+`alarm`, `fanfare`, `custom`. The buzzer must be switched on on the page.
+Volume is the one set there.
+
 ## Only one backend at a time
 
 Every backend subscribes to `scanbridge/+/scan` and answers what it hears, so

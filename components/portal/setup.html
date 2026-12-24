@@ -124,7 +124,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
 <div class="row"><div><label data-i="WiFi lamp (plain LED)"></label><input id="lamp" type="number" min="-1" max="48"></div>
 <div><label data-i="Lamp wiring"></label><select id="low"><option value="0">active high</option><option value="1">active low</option></select></div></div>
 
-<h2 data-i="Sounds"></h2>
+<details class="card" id="sndbox"><summary data-i="Sounds"></summary>
 <label class="sw"><input id="bon" type="checkbox"><span class="tg"></span><span data-i="Buzzer on"></span></label>
 <div class="mut" data-i="Pick a sound for each event. A good scan stays silent: the scanner confirms it by itself. Each play button plays right away, without saving."></div>
 <div id="evs"></div>
@@ -137,6 +137,8 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
 <div class="row"><div><label data-i="Maximum drive (volume 100)"></label><select id="bmax"><option value="8">8 %</option><option value="12">12 %</option><option value="16">16 %</option><option value="25">25 %</option><option value="33">33 %</option><option value="50">50 %</option></select></div>
 <div><label>&nbsp;</label><button class="s" onclick="fb(this,()=>t('beep',null,-1))" data-i="Compare"></button></div></div>
 <div class="mut" data-i="Compare plays six beeps at 8, 12, 16, 25, 33 and 50 %. Pick the loudest one as maximum drive, so that volume 100 really is the loudest this buzzer can do. The pitch slider only applies to the four simple sounds; melodies have their own notes."></div>
+
+</details>
 
 <h2 data-i="Setup page password"></h2><small id="upw"></small>
 <label data-i="Password for this page (empty = none)"></label><input id="uipass" type="password" autocomplete="new-password" data-ph="leave empty to keep">
