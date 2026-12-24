@@ -161,7 +161,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
 const $=i=>document.getElementById(i);
 const D={de:{
 "Do not unplug the bridge until this page reloads.":"Strom nicht trennen, bis diese Seite neu geladen hat.",
-"restarting...":"startet neu...","connection lost":"Verbindung verloren","Done":"Fertig",
+"restarting...":"startet neu...","checking and installing...":"wird geprüft und installiert...","Done, now running":"Fertig, läuft jetzt","connection lost":"Verbindung verloren","Done":"Fertig",
 "Filametrics connection test": "Filametrics-Verbindungstest", "Measures what a direct connection to the Filametrics API would cost this bridge: memory, time for the secure connection, answer time. It only reads (usage), changes nothing and stores nothing. The key is optional and not saved. Run it with the scanner connected and MQTT up, then send the result to whoever is planning the feature.": "Misst, was eine direkte Verbindung zur Filametrics-API die Bridge kosten würde: Speicher, Zeit für die gesicherte Verbindung, Antwortzeit. Es wird nur gelesen (Nutzung), nichts geändert und nichts gespeichert. Der Schlüssel ist optional und wird nicht gespeichert. Mit verbundenem Scanner und laufendem MQTT starten und das Ergebnis weitergeben.", "API key (optional, not saved)": "API-Schlüssel (optional, wird nicht gespeichert)", "Run test": "Test starten", "Test running...": "Test läuft...", "Test could not start.": "Test konnte nicht starten.",
 "LEDs on it (strip)":"LEDs daran (Streifen)","All LEDs of a strip show the same as the status LED. Each can draw up to 60 mA at full white: a long strip needs its own 5 V supply, and the USB port of a PC only carries a few LEDs at moderate brightness (use the brightness slider).":"Alle LEDs eines Streifens zeigen dasselbe wie die Status-LED. Jede kann bei vollem Weiß bis zu 60 mA ziehen: Ein langer Streifen braucht ein eigenes 5-V-Netzteil, der USB-Port eines PCs trägt nur wenige LEDs bei mäßiger Helligkeit (Helligkeitsregler nutzen).",
 "Signal":"Signal","last value":"Letzter Wert",
@@ -338,7 +338,7 @@ function render(s){
  if(!m.configured){setdot('md','warn');$('ms').textContent=tr('not set up');$('mq').textContent='';}
  else if(m.up){setdot('md','ok');$('ms').textContent=tr('connected');$('mq').textContent=m.queued?m.queued+' '+tr('scans waiting'):tr('none waiting');}
  else{setdot('md','bad');$('ms').textContent=tr('not connected');$('mq').textContent=(m.queued?m.queued+' '+tr('scans waiting')+'. ':'')+tr('no connection to the broker');}
- $('up').textContent=dur(s.uptime_s);$('hp').textContent=Math.round(s.heap/1024)+' KB';$('fw').textContent=VN(s.version);$('hs').textContent=s.hotspot?tr('open'):tr('closed');
+ $('up').textContent=dur(s.uptime_s);$('hp').textContent=Math.round(s.heap/1024)+' KB';if(!UP.busy)$('fw').textContent=VN(s.version);$('hs').textContent=s.hotspot?tr('open'):tr('closed');
 }
 function renderLog(l){
  const u=$('log');u.textContent='';$('logempty').classList.toggle('hide',l.length>0);
@@ -392,10 +392,11 @@ async function checkUpd(){
  }catch(e){$('upd').textContent=tr('cannot check (no internet?)');$('updb').classList.add('hide');}
 }
 function setP(pct,text){$('updbar').classList.remove('hide');$('updw').classList.remove('hide');$('updbi').style.width=Math.max(0,Math.min(100,pct))+'%';$('updp').textContent=text+' ('+Math.round(Math.max(0,Math.min(100,pct)))+' %)';}
-function sendFw(blob){return new Promise((res,rej)=>{const x=new XMLHttpRequest();x.open('POST','/api/update');x.setRequestHeader('Content-Type','application/octet-stream');
+function sendFw(blob){return new Promise((res,rej)=>{const x=new XMLHttpRequest();let sent=false,fin=false;const end=v=>{if(!fin){fin=true;res(v);}};x.open('POST','/api/update');x.setRequestHeader('Content-Type','application/octet-stream');
  x.upload.onprogress=e=>{if(e.lengthComputable)setP(40+e.loaded/e.total*50,tr('sending to the bridge...'));};
- x.onload=()=>{let o={};try{o=JSON.parse(x.responseText);}catch(e){}res({ok:x.status==200&&o.ok,error:o.error});};
- x.onerror=()=>rej(tr('connection lost'));x.send(blob);});}
+ x.upload.onload=()=>{sent=true;setP(90,tr('checking and installing...'));setTimeout(()=>end({ok:true}),8000);};
+ x.onload=()=>{let o={};try{o=JSON.parse(x.responseText);}catch(e){}end({ok:x.status==200&&o.ok,error:o.error});};
+ x.onerror=()=>{if(sent)end({ok:true});else if(!fin){fin=true;rej(tr('connection lost'));}};x.send(blob);});}
 async function doUpd(){
  if(UP.busy||!confirm(tr('Install the new firmware now? The bridge restarts and is offline for about a minute. Your settings are kept.')))return;
  UP.busy=true;$('updgo').disabled=true;
@@ -408,8 +409,8 @@ async function doUpd(){
   setP(40,tr('sending to the bridge...'));
   const j=await sendFw(new Blob(parts));
   if(!j.ok)throw tr('The bridge refused it')+(j.error?': '+j.error:'');
-  const t0=Date.now();
-  for(let i=0;i<60;i++){setP(90+Math.min(9,(Date.now()-t0)/10000),tr('restarting...'));await new Promise(z=>setTimeout(z,3000));try{const s=await (await fetch('/api/status',{cache:'no-store'})).json();if(s.version!==UP.v){setP(100,tr('Done'));location.reload();return;}}catch(e){}}
+  const t0=Date.now();let down=false;
+  for(let i=0;i<60;i++){setP(90+Math.min(9,(Date.now()-t0)/10000),down?tr('restarting...'):tr('checking and installing...'));await new Promise(z=>setTimeout(z,3000));try{const s=await (await fetch('/api/status',{cache:'no-store'})).json();if(down||s.version!==UP.v||s.uptime_s*1000<Date.now()-t0-5000){setP(100,tr('Done, now running')+' '+VN(s.version));await new Promise(z=>setTimeout(z,1500));location.reload();return;}}catch(e){down=true;}}
   $('updp').textContent=tr('No answer yet. If the bridge does not come back, it returns to the old version by itself.');
  }catch(e){$('updbar').classList.add('hide');$('updw').classList.add('hide');$('updp').textContent=tr('Update failed')+': '+(e&&e.message||e);}
  UP.busy=false;$('updgo').disabled=false;
