@@ -58,6 +58,7 @@ static const char *TAG = "scanbridge";
 #define LED_COUNT     2     /* the status pixel and an optional external one */
 
 static led_strip_handle_t s_leds[LED_COUNT];
+static int s_led_n[LED_COUNT] = { 1, 1 };   /* pixels per strip; all show the same */
 static bool s_led_any;
 static esp_timer_handle_t s_led_off_timer;
 /* Pulses fire from the NimBLE host task, the return-to-base from the
@@ -80,7 +81,9 @@ static void led_show(uint8_t r, uint8_t g, uint8_t b)
     xSemaphoreTake(s_led_lock, portMAX_DELAY);
     for (int i = 0; i < LED_COUNT; i++) {
         if (s_leds[i] != NULL) {
-            led_strip_set_pixel(s_leds[i], 0, r, g, b);
+            for (int k = 0; k < s_led_n[i]; k++) {
+                led_strip_set_pixel(s_leds[i], k, r, g, b);
+            }
             led_strip_refresh(s_leds[i]);
         }
     }
@@ -149,14 +152,14 @@ static void led_fb(uint8_t r, uint8_t g, uint8_t b)
 #define LED_HELD()       led_flash(70, 30, 0)  /* amber: no link, no answer */
 #define LED_LOST()       led_flash(80, 0, 0)   /* red: gone */
 
-static void led_open(int idx, int gpio)
+static void led_open(int idx, int gpio, int count)
 {
     if (gpio < 0) {
         return;
     }
     led_strip_config_t cfg = {
         .strip_gpio_num = gpio,
-        .max_leds = 1,
+        .max_leds = count,
         .led_model = LED_MODEL_WS2812,
         .color_component_format = devcfg()->led_rgb
             ? LED_STRIP_COLOR_COMPONENT_FMT_RGB
@@ -170,13 +173,15 @@ static void led_open(int idx, int gpio)
         ESP_LOGE(TAG, "LED init failed on GPIO%d -- that pixel stays DARK",
                  gpio);
         s_leds[idx] = NULL;
+        return;
     }
+    s_led_n[idx] = count;
 }
 
 static void led_init(void)
 {
-    led_open(0, devcfg()->led_gpio);
-    led_open(1, devcfg()->led2_gpio);
+    led_open(0, devcfg()->led_gpio, 1);
+    led_open(1, devcfg()->led2_gpio, devcfg()->led2_count);
     s_led_any = s_leds[0] != NULL || s_leds[1] != NULL;
     if (!s_led_any) {
         ESP_LOGE(TAG, "no LED could be started -- running DARK, all visual "
@@ -218,6 +223,11 @@ static uint8_t  s_fb_r, s_fb_g, s_fb_b;
 static uint8_t  s_fb_phases_left;   /* blink half-cycles still to run */
 static uint32_t s_fb_sustain_ms;
 static bool     s_fb_on;
+/* Continuous blinking ("pulse" in the verdict): until sustain ms have passed,
+ * or until the next scan when sustain is 0. */
+static bool     s_fb_pulse;
+static uint32_t s_fb_half_ms = FB_BLINK_HALF_MS;
+static int64_t  s_fb_end_us;
 /* True while a colour is being held indefinitely (sustain 0). Cleared by the
  * next scan -- a red left over from the previous item would otherwise read as
  * a verdict on this one. */
@@ -228,6 +238,26 @@ static void refresh_ready_led(void);
 static void fb_step(void *arg)
 {
     (void)arg;
+
+    if (s_fb_pulse) {
+        uint64_t next = (uint64_t)s_fb_half_ms * 1000;
+        if (s_fb_end_us != 0) {
+            int64_t left = s_fb_end_us - esp_timer_get_time();
+            if (left <= 0) {
+                s_fb_pulse = false;
+                s_latched = false;
+                refresh_ready_led();
+                return;
+            }
+            if ((uint64_t)left < next) {
+                next = (uint64_t)left;
+            }
+        }
+        s_fb_on = !s_fb_on;
+        led_fb(s_fb_on ? s_fb_r : 0, s_fb_on ? s_fb_g : 0, s_fb_on ? s_fb_b : 0);
+        esp_timer_start_once(s_fb_timer, next);
+        return;
+    }
 
     if (s_fb_phases_left > 0) {
         s_fb_phases_left--;
@@ -255,6 +285,7 @@ static void fb_step(void *arg)
 static void feedback_show(const uplink_feedback_t *fb)
 {
     esp_timer_stop(s_fb_timer);
+    s_fb_pulse = false;
 
     s_fb_r = fb->r;
     s_fb_g = fb->g;
@@ -263,6 +294,15 @@ static void feedback_show(const uplink_feedback_t *fb)
     /* Two half-cycles per pulse: on, then off. */
     s_fb_phases_left = fb->blink * 2;
     s_fb_on = false;
+
+    if (fb->pulse) {
+        s_fb_pulse = true;
+        s_fb_half_ms = (uint32_t)(fb->period_ms < 200 ? 280 : fb->period_ms) / 2;
+        s_fb_end_us = fb->sustain_ms ? esp_timer_get_time() + (int64_t)fb->sustain_ms * 1000 : 0;
+        s_latched = (fb->sustain_ms == 0);
+        fb_step(NULL);
+        return;
+    }
 
     if (fb->blink == 0 && fb->sustain_ms == 0) {
         /* Solid, held until the next scan. */
@@ -434,8 +474,9 @@ static void on_scan(const char *code, size_t len)
     /* A new scan clears the previous answer: the operator has moved on to the
      * next item, and a colour left over from the last one would be read as a
      * verdict on this one. */
-    if (s_latched) {
+    if (s_latched || s_fb_pulse) {
         esp_timer_stop(s_fb_timer);
+        s_fb_pulse = false;
         s_latched = false;
         refresh_ready_led();
     }

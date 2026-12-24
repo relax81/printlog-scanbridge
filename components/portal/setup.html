@@ -120,9 +120,11 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
 <div><label data-i="Colour order"></label><select id="rgb"><option value="0">GRB (WS2812B)</option><option value="1">RGB</option></select></div></div>
 <div class="mut" data-i="Onboard LED: GPIO 48 on most ESP32-S3 boards, 38 on DevKitC-1 v1.1. On some boards the solder bridge marked RGB must be closed first. Wrong colours? Switch the order."></div>
 <div class="row"><div><label data-i="Second LED (external WS2812B)"></label><input id="led2" type="number" min="-1" max="48"></div>
-<div><label data-i="Buzzer"></label><input id="buzzer" type="number" min="-1" max="48"></div></div>
-<div class="row"><div><label data-i="WiFi lamp (plain LED)"></label><input id="lamp" type="number" min="-1" max="48"></div>
-<div><label data-i="Lamp wiring"></label><select id="low"><option value="0">active high</option><option value="1">active low</option></select></div></div>
+<div><label data-i="LEDs on it (strip)"></label><input id="led2n" type="number" min="1" max="60"></div></div>
+<div class="mut" data-i="All LEDs of a strip show the same as the status LED. Each can draw up to 60 mA at full white: a long strip needs its own 5 V supply, and the USB port of a PC only carries a few LEDs at moderate brightness (use the brightness slider)."></div>
+<div class="row"><div><label data-i="Buzzer"></label><input id="buzzer" type="number" min="-1" max="48"></div>
+<div><label data-i="WiFi lamp (plain LED)"></label><input id="lamp" type="number" min="-1" max="48"></div></div>
+<div class="row"><div><label data-i="Lamp wiring"></label><select id="low"><option value="0">active high</option><option value="1">active low</option></select></div></div>
 
 <details class="card" id="sndbox"><summary data-i="Sounds"></summary>
 <label class="sw"><input id="bon" type="checkbox"><span class="tg"></span><span data-i="Buzzer on"></span></label>
@@ -152,6 +154,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
 <script>
 const $=i=>document.getElementById(i);
 const D={de:{
+"LEDs on it (strip)":"LEDs daran (Streifen)","All LEDs of a strip show the same as the status LED. Each can draw up to 60 mA at full white: a long strip needs its own 5 V supply, and the USB port of a PC only carries a few LEDs at moderate brightness (use the brightness slider).":"Alle LEDs eines Streifens zeigen dasselbe wie die Status-LED. Jede kann bei vollem Weiß bis zu 60 mA ziehen: Ein langer Streifen braucht ein eigenes 5-V-Netzteil, der USB-Port eines PCs trägt nur wenige LEDs bei mäßiger Helligkeit (Helligkeitsregler nutzen).",
 "Signal":"Signal","last value":"Letzter Wert",
 "available":"verfügbar","What's new":"Was ist neu",
 "Saved. The bridge restarts now...":"Gespeichert. Die Bridge startet neu...","Restarted. Settings are active.":"Neu gestartet. Die Einstellungen sind aktiv.","The bridge does not answer yet.":"Die Bridge antwortet noch nicht.",
@@ -405,7 +408,7 @@ async function t(what,color,ev){try{const body={what,color,freq:+$('bfreq').valu
  const r=await post('/api/test',body);return r.ok!==false;}catch(e){msg(tr('Test failed'),'err');return false;}}
 async function load(){
  const c=await j('/api/config');
- for(const k of['ssid','uri','topic','muser','led','led2','buzzer','lamp'])$(k).value=c[k];
+ for(const k of['ssid','uri','topic','muser','led','led2','buzzer','lamp'])$(k).value=c[k];$('led2n').value=c.led2_count||1;
  $('rgb').value=c.rgb?1:0;$('lmode').value=c.led_mode;$('lbr').value=c.led_bright;$('lbv').textContent=c.led_bright+' %';$('low').value=c.lamp_low?1:0;
  $('wp').textContent=c.wifi_pass_set?tr('(one is saved)'):'';$('mp').textContent=c.mqtt_pass_set?tr('(one is saved)'):'';
  $('bon').checked=c.buzzer_on;c.snd.forEach((v,i)=>$('s'+i).value=v);$('rtttl').value=c.rtttl;$('bmax').value=c.buzzer_max;$('bvol').value=c.buzzer_vol;$('bvv').textContent=c.buzzer_vol;$('bfreq').value=c.buzzer_freq;$('bfv').textContent=c.buzzer_freq+' Hz';
@@ -424,7 +427,7 @@ async function scan(fresh){
 }
 async function save(){
  const b={ssid:$('ssid').value,uri:$('uri').value,topic:$('topic').value.trim(),muser:$('muser').value,
-  led:+$('led').value,led2:+$('led2').value,buzzer:+$('buzzer').value,lamp:+$('lamp').value,
+  led:+$('led').value,led2:+$('led2').value,led2_count:+$('led2n').value||1,buzzer:+$('buzzer').value,lamp:+$('lamp').value,
   rgb:$('rgb').value==='1',lamp_low:$('low').value==='1',
   led_mode:+$('lmode').value,led_bright:+$('lbr').value,buzzer_on:$('bon').checked,snd:[0,1,2,3,4,5].map(i=>+$('s'+i).value),rtttl:$('rtttl').value.trim(),buzzer_max:+$('bmax').value,buzzer_vol:+$('bvol').value,buzzer_freq:+$('bfreq').value};
  if($('wpass').value)b.wifi_pass=$('wpass').value;

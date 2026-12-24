@@ -2,6 +2,14 @@
 
 What the device publishes on `health`, what a verdict looks like, and the one rule a backend must follow. The topic list is in the [README](../README.md#topics).
 
+**Contents**
+
+- [Health is on the network, not the console](#health-is-on-the-network-not-the-console)
+- [The verdict is an LED command](#the-verdict-is-an-led-command)
+- [Beeps](#beeps)
+- [LED and sounds from MQTT](#led-and-sounds-from-mqtt) (examples: [mqtt-led-sound.md](mqtt-led-sound.md))
+- [Only one backend at a time](#only-one-backend-at-a-time)
+
 ## Health is on the network, not the console
 
 Every 20 s the device publishes the same line its heartbeat logs:
@@ -56,6 +64,8 @@ The reply is a rendering instruction, not a judgement:
 | `brightness` | 0–100 percent | 40 |
 | `blink` | on/off pulses before settling | 0 |
 | `sustain` | ms to hold after blinking; **0 = until the next scan** | 0 |
+| `pulse` | `true` = blink continuously; `sustain` is then the duration | false |
+| `period` | ms for one on/off cycle of a pulse, 200-5000 | 280 |
 
 **The firmware has no opinion about what any of it means.** Green for good and
 latched red for bad are conventions the backend picks, so changing them is a
@@ -101,45 +111,9 @@ page), or an RTTTL string (`name:d=8,o=6,b=180:c,e,g`, at most 100 characters,
 at most 64 notes and 10 seconds). `"beep":"error"` plays whatever the page
 assigns to *Error*.
 
-## Copy-paste examples
+## LED and sounds from MQTT
 
-`<base>` is the base topic on the setup page, `scanbridge/<id>` by default.
-Everything below is checked against the firmware source; the commands
-themselves have not been run against a device.
-
-**Colour and brightness (the LED).** A verdict can be published at any time:
-it does not need a scan before it and no sequence number (the sequence only
-serves the round-trip timing in the log).
-
-```sh
-# green for 3 s, at 60 % of the colour
-mosquitto_pub -t '<base>/verdict' -m '{"color":"#00ff00","brightness":60,"sustain":3000}'
-# red, blinking twice, then stays red until the next scan
-mosquitto_pub -t '<base>/verdict' -m '{"color":"#ff0000","blink":2}'
-```
-
-Notes: `brightness` (default 40) scales the colour and is then scaled again by
-the brightness slider on the setup page. In LED mode *Off* verdicts stay dark.
-Black is refused and shows amber instead, so there is no "LED off" verdict:
-use `sustain` for a colour that goes away by itself (the LED then returns to
-its normal state). A second WS2812B (setup page, *Pins*) mirrors the first:
-same colour, blinking and brightness, no separate control.
-
-**Sounds.** Either rides on a verdict or goes to the config topic, which needs
-no scan either:
-
-```sh
-mosquitto_pub -t '<base>/config' -m '{"cmd":"beep","beep":"happy"}'
-mosquitto_pub -t '<base>/config' -m '{"cmd":"beep","beep":{"melody":"sad"}}'
-mosquitto_pub -t '<base>/config' -m '{"cmd":"beep","beep":"error"}'      # the sound chosen for Error on the page
-mosquitto_pub -t '<base>/config' -m '{"cmd":"beep","beep":{"melody":"name:d=8,o=6,b=180:c,e,g,2c7"}}'
-mosquitto_pub -t '<base>/config' -m '{"cmd":"beep","beep":{"freq":1000,"on":300,"off":150,"count":3}}'
-mosquitto_pub -t '<base>/verdict' -m '{"color":"#ff0000","beep":"alarm"}'
-```
-
-Melody names: `short`, `double`, `triple`, `falling`, `happy`, `sad`, `chime`,
-`alarm`, `fanfare`, `custom`. The buzzer must be switched on on the page.
-Volume is the one set there.
+Colour, brightness, blinking and every sound, with copy-paste examples: [mqtt-led-sound.md](mqtt-led-sound.md).
 
 ## Only one backend at a time
 
