@@ -10,14 +10,7 @@ behave identically -- so the facts below likely apply to those too.
 
 ## Using the scanner with a phone
 
-The bridge reconnects the moment the link drops, so simply disconnecting does
-not free the scanner. Instead the bridge can *release* it: it disconnects, stops
-scanning for it, and takes it back after a set time.
-
-- On the setup page, Overview, Scanner card: pick a time and press **Release for a phone**. **Take back now** ends it early.
-- Or scan `SB-RELEASE-15` (15 minutes) or `SB-RELEASE-60` (1 hour) from the Codes tab, "Use the scanner with a phone". Press **Save image** on a code to print it or keep it on your phone. The bridge handles these codes itself; they are never sent to MQTT or Filametrics.
-
-Then connect the scanner to the phone as usual. A restart of the bridge also ends a release. Not tested with a phone yet.
+The bridge can release the scanner by button, barcode or from a phone app. See [handover.md](handover.md).
 
 ## Getting the scanner into BLE mode
 

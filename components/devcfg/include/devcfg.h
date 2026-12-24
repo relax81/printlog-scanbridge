@@ -37,6 +37,7 @@ typedef struct {
     int  buzzer_vol;         /* 1..100, squared into the PWM duty (100 = buzzer_max %) */
     int  led_mode;       /* 0 always on, 1 only when needed (default), 2 off */
     int  led_bright;     /* status LED brightness, 5..100 percent */
+    char handover_key[33]; /* key for /api/handover (phone app); made on first start */
     char ui_pass[65];    /* setup page password; empty = no password */
     /* Filametrics mode. Everything of the other mode stays stored when the
      * mode is switched, so switching back needs no re-typing. */
@@ -59,6 +60,10 @@ void devcfg_defaults(devcfg_t *out);
 
 /* Validates and writes everything. Takes effect after a restart. */
 bool devcfg_save(const devcfg_t *c);
+
+/* Makes the handover key if there is none, or a new one when `renew`. The old
+ * key stops working at once. Written to NVS directly, outside devcfg_save(). */
+void devcfg_handover_key(bool renew);
 
 /* Forgets everything stored; the defaults apply again after a restart. */
 void devcfg_erase(void);

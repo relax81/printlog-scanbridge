@@ -89,6 +89,7 @@ void devcfg_load(void)
     get_str(h, "mtopic", s_cfg.mqtt_topic, sizeof(s_cfg.mqtt_topic));
     get_str(h, "mpass", s_cfg.mqtt_pass, sizeof(s_cfg.mqtt_pass));
     get_str(h, "uipass", s_cfg.ui_pass, sizeof(s_cfg.ui_pass));
+    get_str(h, "hokey", s_cfg.handover_key, sizeof(s_cfg.handover_key));
     get_int(h, "led", &s_cfg.led_gpio);
     get_int(h, "bmax", &s_cfg.buzzer_max);
     if (s_cfg.buzzer_max < 5 || s_cfg.buzzer_max > 50) s_cfg.buzzer_max = 16;
@@ -243,6 +244,7 @@ bool devcfg_save(const devcfg_t *c)
         nvs_set_str(h, "mtopic", c->mqtt_topic) == ESP_OK &&
         nvs_set_str(h, "mpass", c->mqtt_pass) == ESP_OK &&
         nvs_set_str(h, "uipass", c->ui_pass) == ESP_OK &&
+        nvs_set_str(h, "hokey", c->handover_key) == ESP_OK &&
         nvs_set_i32(h, "led", c->led_gpio) == ESP_OK &&
         nvs_set_i32(h, "bmax", c->buzzer_max) == ESP_OK &&
         nvs_set_str(h, "rtttl", c->rtttl) == ESP_OK &&
@@ -267,6 +269,26 @@ bool devcfg_save(const devcfg_t *c)
         nvs_commit(h) == ESP_OK;
     nvs_close(h);
     return ok;
+}
+
+void devcfg_handover_key(bool renew)
+{
+    if (s_cfg.handover_key[0] != 0 && !renew) {
+        return;
+    }
+    uint8_t r[16];
+    esp_fill_random(r, sizeof(r));
+    char k[33];
+    for (int i = 0; i < 16; i++) {
+        snprintf(k + 2 * i, 3, "%02x", r[i]);
+    }
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
+        if (nvs_set_str(h, "hokey", k) == ESP_OK && nvs_commit(h) == ESP_OK) {
+            strlcpy(s_cfg.handover_key, k, sizeof(s_cfg.handover_key));
+        }
+        nvs_close(h);
+    }
 }
 
 void devcfg_erase(void)

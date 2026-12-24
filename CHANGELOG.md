@@ -4,9 +4,10 @@ Newest first. The number in `VERSION` is the firmware version: new features rais
 
 ## 1.6.0 - 2026-12-24
 
-- Use the scanner with a phone: the Overview has a new "Release for a phone" button (15 minutes, 1 hour or 4 hours). The bridge disconnects the scanner and stops looking for it, so the phone can connect. It takes the scanner back when the time is up, on "Take back now", or after a restart. The Scanner card shows how long is left.
-- The same from the scanner itself: the Codes tab has two new barcodes (`SB-RELEASE-15`, `SB-RELEASE-60`). The bridge handles them itself and never sends them to MQTT or Filametrics, in either mode.
-- Every barcode in the Codes tab can be saved as a PNG image (to print it or keep it on the phone).
+- Use the scanner with a phone: the Overview has a new "Release for a phone" button (15 minutes, 1 hour, 4 hours or until taken back). The bridge disconnects the scanner and stops looking for it, so the phone can connect. It takes the scanner back when the time is up, on "Take back now", or after a restart. The Scanner card shows how long is left.
+- The same from the scanner itself: new barcodes in the Codes tab (`SB-RELEASE-15`, `SB-RELEASE-60`, and `SB-RELEASE-HOLD` for no time limit). The bridge handles them itself and never sends them to MQTT or Filametrics, in either mode.
+- Phone app handover over WiFi (no cloud, no MQTT): `/api/handover` with its own secret key, no page password. Settings → "Phone app" shows a pairing QR code and can make a new key. See [docs/handover.md](docs/handover.md).
+- Every barcode in the Codes tab can be saved as a PNG image.
 
 ## 1.5.2 - 2026-12-24
 

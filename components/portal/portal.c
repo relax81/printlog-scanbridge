@@ -748,12 +748,155 @@ static esp_err_t h_release(httpd_req_t *req)
         take_int(in, "minutes", &minutes);
     }
     cJSON_Delete(in);
-    bool ok = minutes >= 0 && minutes <= 240 && s_cb.scanner_release != NULL;
+    bool ok = (minutes == 999 || (minutes >= 0 && minutes <= 240)) && s_cb.scanner_release != NULL;
     if (ok) {
         s_cb.scanner_release(minutes);
     }
     cJSON *o = cJSON_CreateObject();
     cJSON_AddBoolToObject(o, "ok", ok);
+    return send_json(req, o);
+}
+
+/* ------------------------------------------------------------------ */
+/* phone-app handover: its own key instead of the page password         */
+
+static int64_t s_ho_lock_until_us;
+static int     s_ho_fails;
+
+static const char *const HO_STATE[] = { "connected", "connecting", "releasing", "released" };
+static const char *const HO_BY[] = { "none", "app", "button", "barcode" };
+
+static esp_err_t ho_reply(httpd_req_t *req, const char *status, bool ok, const char *err,
+                          const portal_handover_t *h)
+{
+    if (strcmp(status, "200 OK") != 0) {
+        httpd_resp_set_status(req, status);
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "ok", ok);
+    if (err != NULL) {
+        cJSON_AddStringToObject(o, "error", err);
+    }
+    cJSON_AddNumberToObject(o, "v", 1);
+    if (h != NULL) {
+        char id[24];
+        own_id(id, sizeof(id));
+        cJSON_AddStringToObject(o, "id", id);
+        cJSON_AddStringToObject(o, "state", HO_STATE[h->state]);
+        cJSON_AddStringToObject(o, "by", HO_BY[h->by]);
+        cJSON_AddNumberToObject(o, "lease_left_s", h->lease_left_s);
+        cJSON_AddNumberToObject(o, "battery", h->battery);
+        cJSON_AddNumberToObject(o, "boot", (double)h->boot);
+    }
+    return send_json(req, o);
+}
+
+static bool ho_key_ok(httpd_req_t *req)
+{
+    char auth[96];
+    const char *key = devcfg()->handover_key;
+    bool ok = false;
+    if (key[0] != 0 && hdr_is(req, "Authorization", auth, sizeof(auth)) &&
+        strncmp(auth, "Bearer ", 7) == 0) {
+        ok = ct_equal(auth + 7, key);
+    }
+    if (ok) {
+        s_ho_fails = 0;
+    } else if (++s_ho_fails >= 10) {
+        s_ho_lock_until_us = esp_timer_get_time() + 60 * 1000000LL;
+        s_ho_fails = 0;
+    }
+    return ok;
+}
+
+static esp_err_t h_handover(httpd_req_t *req)
+{
+    if (s_ho_lock_until_us > esp_timer_get_time()) {
+        return ho_reply(req, "429 Too Many Requests", false, "too_many_attempts", NULL);
+    }
+    if (!ho_key_ok(req)) {
+        return ho_reply(req, "401 Unauthorized", false, "bad_key", NULL);
+    }
+    if (s_cb.handover == NULL) {
+        return ho_reply(req, "400 Bad Request", false, "bad_request", NULL);
+    }
+    int act = HO_STATUS;
+    char client[25] = "";
+    bool lease = false;
+    if (req->method == HTTP_POST) {
+        char v[40];
+        cJSON *in = hdr_is(req, "Content-Type", v, sizeof(v)) &&
+                    strncmp(v, "application/json", 16) == 0 ? read_body(req) : NULL;
+        const cJSON *a = in ? cJSON_GetObjectItemCaseSensitive(in, "action") : NULL;
+        if (!cJSON_IsString(a)) {
+            cJSON_Delete(in);
+            return ho_reply(req, "400 Bad Request", false, "bad_request", NULL);
+        }
+        if (strcmp(a->valuestring, "release") == 0) act = HO_RELEASE;
+        else if (strcmp(a->valuestring, "keepalive") == 0) act = HO_KEEPALIVE;
+        else if (strcmp(a->valuestring, "take") == 0) act = HO_TAKE;
+        else {
+            cJSON_Delete(in);
+            return ho_reply(req, "400 Bad Request", false, "bad_request", NULL);
+        }
+        take_str(in, "client", client, sizeof(client));
+        take_bool(in, "lease", &lease);
+        cJSON_Delete(in);
+        for (const char *c = client; *c; c++) {
+            if (!((*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') ||
+                  (*c >= 'A' && *c <= 'Z') || *c == '-' || *c == '_')) {
+                return ho_reply(req, "400 Bad Request", false, "bad_request", NULL);
+            }
+        }
+        if (act == HO_KEEPALIVE && client[0] == 0) {
+            return ho_reply(req, "400 Bad Request", false, "bad_request", NULL);
+        }
+        if (lease && client[0] == 0) {
+            return ho_reply(req, "400 Bad Request", false, "bad_request", NULL);
+        }
+    }
+    portal_handover_t h = { 0 };
+    int r = s_cb.handover(act, client, lease, &h);
+    if (act == HO_RELEASE) {
+        /* Answer once the link is really down, but never later than 1.5 s:
+         * "releasing" tells the app it is not quite free yet. */
+        for (int i = 0; i < 15 && h.state == HO_RELEASING; i++) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            s_cb.handover(HO_STATUS, client, false, &h);
+        }
+    }
+    if (r == 409) {
+        return ho_reply(req, "409 Conflict", false, "no_lease", &h);
+    }
+    return ho_reply(req, "200 OK", true, NULL, &h);
+}
+
+/* Setup page: the pairing text for the QR code, and a new key. */
+static esp_err_t h_ho_pair(httpd_req_t *req)
+{
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
+    char id[24], ip[20];
+    own_id(id, sizeof(id));
+    cJSON *o = cJSON_CreateObject();
+    char host[40];
+    snprintf(host, sizeof(host), "%s", id);
+    char uri[200];
+    snprintf(uri, sizeof(uri), "scanbridge://pair?v=1&id=%s&host=%s&ip=%s&port=80&key=%s",
+             id, host, ip_text(ip, sizeof(ip)), devcfg()->handover_key);
+    cJSON_AddStringToObject(o, "uri", uri);
+    return send_json(req, o);
+}
+
+static esp_err_t h_ho_newkey(httpd_req_t *req)
+{
+    if (!allowed(req)) {
+        return ESP_OK;
+    }
+    devcfg_handover_key(true);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "ok", true);
     return send_json(req, o);
 }
 
@@ -1015,7 +1158,7 @@ void portal_init(const portal_callbacks_t *cb)
 
     httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
     hc.stack_size = 6144;
-    hc.max_uri_handlers = 16;
+    hc.max_uri_handlers = 28;
     hc.lru_purge_enable = true;
     if (httpd_start(&s_httpd, &hc) != ESP_OK) {
         ESP_LOGE(TAG, "http server failed to start");
@@ -1032,6 +1175,10 @@ void portal_init(const portal_callbacks_t *cb)
     register_uri("/api/scanner", HTTP_GET, h_scanner_get);
     register_uri("/api/scanner", HTTP_POST, h_scanner_post);
     register_uri("/api/release", HTTP_POST, h_release);
+    register_uri("/api/handover", HTTP_GET, h_handover);
+    register_uri("/api/handover", HTTP_POST, h_handover);
+    register_uri("/api/handover/pair", HTTP_GET, h_ho_pair);
+    register_uri("/api/handover/newkey", HTTP_POST, h_ho_newkey);
     register_uri("/api/update", HTTP_POST, h_update);
     register_uri("/api/reset", HTTP_POST, h_reset);
     register_uri("/api/fm", HTTP_GET, h_fm_get);

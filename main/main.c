@@ -19,6 +19,7 @@
 
 #include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -601,40 +602,209 @@ static void on_fm_event(fmm_event_t ev, const char *text, const fmc_result_t *r,
  * to MQTT or Filametrics, in either mode. SB-RELEASE-<minutes> lets go of the
  * scanner so a phone can use it; the bridge takes it back by itself afterwards.
  */
+/*
+ * Handing the scanner to a phone. Who wants it released:
+ *  - a manual hold (setup page button or barcode), optionally with an end time;
+ *  - leases of phone apps, each kept alive by that app and gone after
+ *    HO_LEASE_S without a keepalive (Android may freeze an app).
+ * The scanner is released while at least one of them exists. A take without a
+ * client name clears everything, so a forgotten tablet can never block it.
+ * Nothing here is saved: after a restart the bridge simply searches again.
+ */
 static int s_release_min;
 static esp_timer_handle_t s_release_cmd_timer;
+
+#define HO_LEASES   4
+#define HO_LEASE_S  150
+
+typedef struct {
+    char    id[25];
+    int64_t until_us;
+} lease_t;
+
+static lease_t           s_leases[HO_LEASES];
+static bool              s_manual;
+static int64_t           s_manual_until_us;   /* 0 = no end */
+static int               s_manual_by;         /* 2 button, 3 barcode */
+static bool              s_hold_app;          /* app released without a lease */
+static uint32_t          s_boot_id;
+static SemaphoreHandle_t s_ho_mux;
+static esp_timer_handle_t s_ho_tick;
+
+static bool ho_any(void)
+{
+    if (s_manual || s_hold_app) {
+        return true;
+    }
+    for (int i = 0; i < HO_LEASES; i++) {
+        if (s_leases[i].id[0] != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void ho_apply(void)     /* call with the lock held */
+{
+    bool want = ho_any();
+    bool is = ble_scanner_release_left_s() != -1;
+    if (want && !is) {
+        ble_scanner_release(0);
+    } else if (!want && is) {
+        ble_scanner_resume();
+        portal_event(PORTAL_EV_INFO, "scanner taken back");
+    }
+}
+
+static void ho_tick(void *arg)
+{
+    (void)arg;
+    int64_t now = esp_timer_get_time();
+    xSemaphoreTake(s_ho_mux, portMAX_DELAY);
+    for (int i = 0; i < HO_LEASES; i++) {
+        if (s_leases[i].id[0] != 0 && s_leases[i].until_us < now) {
+            portal_event(PORTAL_EV_WARN, "phone app %.8s stopped answering, lease ended", s_leases[i].id);
+            s_leases[i].id[0] = 0;
+        }
+    }
+    if (s_manual && s_manual_until_us != 0 && s_manual_until_us < now) {
+        s_manual = false;
+    }
+    ho_apply();
+    xSemaphoreGive(s_ho_mux);
+}
+
+static void ho_manual(int minutes, int by)
+{
+    xSemaphoreTake(s_ho_mux, portMAX_DELAY);
+    if (minutes > 0) {
+        s_manual = true;
+        s_manual_by = by;
+        s_manual_until_us = minutes == 999 ? 0 : esp_timer_get_time() + (int64_t)minutes * 60 * 1000000;
+        portal_event(PORTAL_EV_INFO, "scanner released for a phone (%s)%s", by == 3 ? "barcode" : "setup page",
+                     minutes == 999 ? ", until taken back" : "");
+    } else {            /* take back: clears every hold, also the apps' */
+        s_manual = false;
+        s_hold_app = false;
+        memset(s_leases, 0, sizeof(s_leases));
+    }
+    ho_apply();
+    xSemaphoreGive(s_ho_mux);
+}
 
 static void release_cmd_cb(void *arg)
 {
     (void)arg;
-    ble_scanner_release((uint32_t)s_release_min);
+    ho_manual(s_release_min, 3);
 }
 
 static void setup_release(int minutes)
 {
-    if (minutes > 0) {
-        portal_event(PORTAL_EV_INFO, "scanner released for %d min (setup page)", minutes);
-        ble_scanner_release((uint32_t)minutes);
-    } else {
-        portal_event(PORTAL_EV_INFO, "scanner taken back");
-        ble_scanner_resume();
-    }
+    ho_manual(minutes, 2);
 }
 
+static int ho_left_s(void)      /* for the setup page: -1 not released, -2 no end */
+{
+    if (ble_scanner_release_left_s() == -1) {
+        return -1;
+    }
+    if (s_manual && s_manual_until_us != 0 && !s_hold_app) {
+        int64_t l = (s_manual_until_us - esp_timer_get_time()) / 1000000;
+        return l < 0 ? 0 : (int)l;
+    }
+    return -2;
+}
+
+static int setup_handover(int act, const char *client, bool lease, portal_handover_t *out)
+{
+    int r = 0;
+    xSemaphoreTake(s_ho_mux, portMAX_DELAY);
+    int64_t now = esp_timer_get_time();
+    lease_t *mine = NULL, *free_slot = NULL, *oldest = &s_leases[0];
+    for (int i = 0; i < HO_LEASES; i++) {
+        if (s_leases[i].id[0] != 0 && client[0] != 0 && strcmp(s_leases[i].id, client) == 0) {
+            mine = &s_leases[i];
+        }
+        if (s_leases[i].id[0] == 0 && free_slot == NULL) {
+            free_slot = &s_leases[i];
+        }
+        if (s_leases[i].until_us < oldest->until_us) {
+            oldest = &s_leases[i];
+        }
+    }
+    switch (act) {
+    case HO_RELEASE:
+        if (lease) {
+            lease_t *l = mine != NULL ? mine : free_slot != NULL ? free_slot : oldest;
+            strlcpy(l->id, client, sizeof(l->id));
+            l->until_us = now + (int64_t)HO_LEASE_S * 1000000;
+            if (mine == NULL) {
+                portal_event(PORTAL_EV_INFO, "scanner released for a phone app");
+            }
+        } else {
+            s_hold_app = true;
+            portal_event(PORTAL_EV_INFO, "scanner released by a phone app, until taken back");
+        }
+        break;
+    case HO_KEEPALIVE:
+        if (mine == NULL) {
+            r = 409;        /* ended by hand, expired or the bridge restarted: the app decides */
+        } else {
+            mine->until_us = now + (int64_t)HO_LEASE_S * 1000000;
+        }
+        break;
+    case HO_TAKE:
+        if (client[0] == 0) {
+            s_manual = false;
+            s_hold_app = false;
+            memset(s_leases, 0, sizeof(s_leases));
+        } else {
+            if (mine != NULL) {
+                mine->id[0] = 0;
+            }
+            s_hold_app = false;
+        }
+        break;
+    default:
+        break;
+    }
+    ho_apply();
+    bool released = ble_scanner_release_left_s() != -1;
+    bool linked = ble_scanner_is_linked();
+    out->state = released ? (linked ? HO_RELEASING : HO_RELEASED) : (linked ? HO_CONNECTED : HO_CONNECTING);
+    out->by = !released ? 0 : s_manual ? s_manual_by : 1;
+    out->lease_left_s = -1;
+    if (mine != NULL && mine->id[0] != 0) {
+        int64_t l = (mine->until_us - now) / 1000000;
+        out->lease_left_s = l < 0 ? 0 : (int)l;
+    }
+    out->battery = -1;
+    ble_scanner_battery(&out->battery, NULL);
+    out->boot = s_boot_id;
+    xSemaphoreGive(s_ho_mux);
+    return r;
+}
+
+/*
+ * Bridge commands: scanned like any code, but handled here and never sent on
+ * to MQTT or Filametrics, in either mode.
+ *   SB-RELEASE-15 / SB-RELEASE-60   release for that many minutes
+ *   SB-RELEASE-HOLD                 release until taken back
+ */
 static bool bridge_command(const char *code, size_t len)
 {
     static const char pre[] = "SB-RELEASE-";
     if (len <= sizeof(pre) - 1 || strncmp(code, pre, sizeof(pre) - 1) != 0) {
         return false;
     }
-    int min = atoi(code + sizeof(pre) - 1);
-    if (min < 1 || min > 240) {
+    const char *arg = code + sizeof(pre) - 1;
+    int min = strcmp(arg, "HOLD") == 0 ? 999 : atoi(arg);
+    if (min < 1 || (min > 240 && min != 999)) {
         return false;
     }
-    portal_event(PORTAL_EV_INFO, "scanner released for %d min (barcode)", min);
     buzzer_event(BEV_SCANNER);
     /* Not from the host task: terminating the link from inside its own
-     * notification is asking for trouble. Hand it to a timer. */
+     * notification is asking for trouble. A short timer does it. */
     s_release_min = min;
     esp_timer_start_once(s_release_cmd_timer, 300 * 1000);
     return true;
@@ -916,7 +1086,7 @@ static void setup_status(portal_status_t *out)
     ble_scanner_info(&out->scanner_state, &out->scanner_seen_s, &out->scans);
     out->battery_pct = bat;
     out->rssi_dbm = 0;
-    out->release_left_s = ble_scanner_release_left_s();
+    out->release_left_s = ho_left_s();
     ble_scanner_rssi(&out->rssi_dbm);
 }
 
@@ -927,6 +1097,7 @@ static const portal_callbacks_t s_portal_cb = {
     .scanner_set = ble_scanner_set,
     .scanner_get = ble_scanner_setting,
     .scanner_release = setup_release,
+    .handover = setup_handover,
 };
 
 static void open_setup(const char *why)
@@ -1058,6 +1229,16 @@ void app_main(void)
     updater_init(&s_updater_cb);
 
     netlink_start();
+    {
+        const esp_timer_create_args_t ra = { .callback = release_cmd_cb, .name = "sb_release" };
+        ESP_ERROR_CHECK(esp_timer_create(&ra, &s_release_cmd_timer));
+        s_ho_mux = xSemaphoreCreateMutex();
+        s_boot_id = esp_random();
+        const esp_timer_create_args_t ta = { .callback = ho_tick, .name = "sb_handover" };
+        ESP_ERROR_CHECK(esp_timer_create(&ta, &s_ho_tick));
+        ESP_ERROR_CHECK(esp_timer_start_periodic(s_ho_tick, 5 * 1000 * 1000));
+        devcfg_handover_key(false);
+    }
     portal_init(&s_portal_cb);
     if (strlen(devcfg()->wifi_ssid) == 0) {
         open_setup("no WiFi configured");
@@ -1078,9 +1259,5 @@ void app_main(void)
                                 NULL);
     ESP_ERROR_CHECK(ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 
-    {
-        const esp_timer_create_args_t ra = { .callback = release_cmd_cb, .name = "sb_release" };
-        ESP_ERROR_CHECK(esp_timer_create(&ra, &s_release_cmd_timer));
-    }
     ble_scanner_start(&s_scanner_cb);
 }

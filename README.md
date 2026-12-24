@@ -37,6 +37,7 @@ one-liner, an inventory or a checkout desk work the same way.
   time, plus the NETUM C750's setting barcodes to scan from the screen
   ([printable sheets](docs/scanner-codes/): [EN](docs/scanner-codes/netum-c750-codes-en.pdf),
   [DE](docs/scanner-codes/netum-c750-codes-de.pdf)).
+- **Phone handover**: release the scanner for a phone by button, barcode or app, then take it back ([details](docs/handover.md)).
 - **Optional Filametrics mode**: scan a roll, then its place, and the bridge moves it in Filametrics, no MQTT needed. Switch in the *Connection* tab; both modes keep their settings ([details](docs/filametrics.md)).
 - **Updates keep your settings**, from the page, over USB or over MQTT.
 
@@ -102,6 +103,7 @@ Health topic and verdict rules: [docs/mqtt.md](docs/mqtt.md). **LED colour, blin
 
 | | |
 |---|---|
+| [docs/handover.md](docs/handover.md) | use the scanner with a phone: release button, barcodes, app API |
 | [docs/filametrics.md](docs/filametrics.md) | optional Filametrics mode: scan flow, sounds, queue, key handling |
 | [docs/setup-page.md](docs/setup-page.md) | web flasher, setup page, password, hotspot, LED modes, build-time defaults |
 | [docs/hardware.md](docs/hardware.md) | boards, pins, wiring, status LED colours, scanner BLE mode |

@@ -1000,9 +1000,6 @@ static void on_sync(void)
 
 void ble_scanner_release(uint32_t minutes)
 {
-    if (minutes == 0) {
-        minutes = 1;
-    }
     if (s_release_timer == NULL) {
         const esp_timer_create_args_t a = {
             .callback = release_timer_cb, .name = "ble_release",
@@ -1012,10 +1009,14 @@ void ble_scanner_release(uint32_t minutes)
         }
     }
     esp_timer_stop(s_release_timer);
-    s_release_until_us = esp_timer_get_time() + (int64_t)minutes * 60 * 1000000;
     s_released = true;
-    esp_timer_start_once(s_release_timer, (uint64_t)minutes * 60 * 1000000);
-    ESP_LOGW(TAG, "releasing the scanner for %u min", (unsigned)minutes);
+    if (minutes == 0) {
+        s_release_until_us = 0;     /* until ble_scanner_resume() */
+    } else {
+        s_release_until_us = esp_timer_get_time() + (int64_t)minutes * 60 * 1000000;
+        esp_timer_start_once(s_release_timer, (uint64_t)minutes * 60 * 1000000);
+    }
+    ESP_LOGW(TAG, "releasing the scanner for %u min (0 = until taken back)", (unsigned)minutes);
 
     ble_gap_disc_cancel();
     ble_gap_conn_cancel();
@@ -1044,6 +1045,9 @@ int ble_scanner_release_left_s(void)
 {
     if (!s_released) {
         return -1;
+    }
+    if (s_release_until_us == 0) {
+        return -2;
     }
     int64_t left = (s_release_until_us - esp_timer_get_time()) / 1000000;
     return left < 0 ? 0 : (int)left;
@@ -1238,7 +1242,11 @@ void ble_scanner_summary(char *out, size_t len)
      * "never found". */
     int64_t now = esp_timer_get_time();
     if (s_released) {
-        snprintf(out, len, "released for a phone, %d min left", (ble_scanner_release_left_s() + 59) / 60);
+        if (ble_scanner_release_left_s() >= 0) {
+            snprintf(out, len, "released for a phone, %d min left", (ble_scanner_release_left_s() + 59) / 60);
+        } else {
+            snprintf(out, len, "released for a phone until taken back");
+        }
     } else if (s_linked) {
         int bat = -1;
         ble_scanner_battery(&bat, NULL);
