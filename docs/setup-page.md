@@ -39,8 +39,9 @@ The same codes as printable PDFs with bookmarks:
 [Deutsch](scanner-codes/netum-c750-codes-de.pdf).
 
 The status LED has three modes on the page (Settings, saved in the device):
-*Only when needed* (default; dark at rest, lights up for a scan and its answer,
-blinks amber every few seconds while WiFi or the broker is down), *Always on*
+*Only when needed* (default; dark while the scanner sleeps, dim blue while it
+is connected, a green flash for a scan and then the answer, a short red blink
+every few seconds while WiFi or the broker is down), *Always on*
 (the colours described above) and *Off*. A brightness slider (5-100 %) applies
 to all of them. A scanner that fell asleep is normal and never counts as a
 fault.
