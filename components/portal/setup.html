@@ -231,11 +231,20 @@ const CG=[
  ['%AutoSav#Off','Do not keep scans',''],
  ['%#TXMEM','Send the stored scans now',''],
  ['%#+TCNT','Count stored scans','The count is sent as a scan.']]],
+['Typing speed (dongle on a PC)',[
+ ['$USB#KEY','Receiver: fast (default)','Dongle only. Set both sides to match.'],
+ ['$USB#KEY4','Receiver: medium','Pairs with scanner level 2.'],
+ ['$USB#KEY9','Receiver: slow','For apps that drop characters. Pairs with scanner level 4.'],
+ ['%KB#SP1','Scanner: level 1, fast (default)','Pairs with receiver fast.'],
+ ['%KB#SP4','Scanner: level 2','Pairs with receiver medium.'],
+ ['%KB#SP7','Scanner: level 3','Intermediate.'],
+ ['%KB#SP9','Scanner: level 4, slowest','Pairs with receiver slow.'],
+ ['%KB#SP','Read current setting','Sent as a scan, e.g. "KB SP=2,4" (scanner, receiver).']]],
 ['Defaults and extras',[
  ['%#IFSNO$CS','Save current settings as my defaults','Restore then returns here instead of to factory.'],
  ['%%0H8','Hold trigger 8 s to switch radio','Switches the 8 s trigger hold between 2.4 GHz and Bluetooth on and off.'],
  ['$SW#VER','Show firmware version','Sent as a scan.']]]];
-const CD={'Connection':'Verbindung','Keyboard layout':'Tastaturbelegung','Beep volume':'Lautstärke des Pieptons','Trigger':'Auslösung','Power':'Energie',
+const CD={'Typing speed (dongle on a PC)':'Tippgeschwindigkeit (Dongle am PC)','Receiver: fast (default)':'Empfänger: schnell (Standard)','Dongle only. Set both sides to match.':'Nur für den Dongle. Beide Seiten passend einstellen.','Receiver: medium':'Empfänger: mittel','Pairs with scanner level 2.':'Passt zu Scanner Stufe 2.','Receiver: slow':'Empfänger: langsam','For apps that drop characters. Pairs with scanner level 4.':'Für Programme, die Zeichen verschlucken. Passt zu Scanner Stufe 4.','Scanner: level 1, fast (default)':'Scanner: Stufe 1, schnell (Standard)','Pairs with receiver fast.':'Passt zu Empfänger schnell.','Scanner: level 2':'Scanner: Stufe 2','Pairs with receiver medium.':'Passt zu Empfänger mittel.','Scanner: level 3':'Scanner: Stufe 3','Intermediate.':'Dazwischen.','Scanner: level 4, slowest':'Scanner: Stufe 4, am langsamsten','Pairs with receiver slow.':'Passt zu Empfänger langsam.','Read current setting':'Aktuelle Einstellung auslesen','Sent as a scan, e.g. "KB SP=2,4" (scanner, receiver).':'Wird als Scan gesendet, z. B. „KB SP=2,4“ (Scanner, Empfänger).','Connection':'Verbindung','Keyboard layout':'Tastaturbelegung','Beep volume':'Lautstärke des Pieptons','Trigger':'Auslösung','Power':'Energie',
 '2.4 GHz radio (USB dongle on a PC)':'2,4-GHz-Funk (USB-Dongle am PC)','Factory default. Plug the dongle in afterwards.':'Standard ab Werk. Danach Dongle einstecken.','Bluetooth':'Bluetooth','Switches the interface to Bluetooth, for this bridge or a phone.':'Schnittstelle Bluetooth, für die Bridge oder ein Handy.','Bluetooth type: BLE':'Bluetooth-Art: BLE','Needed for this bridge. Scan Bluetooth first.':'Für die Bridge nötig. Erst „Bluetooth“ scannen.','Bluetooth type: normal (HID)':'Bluetooth-Art: normal (HID)','Acts like a Bluetooth keyboard (phone, tablet).':'Wie eine Bluetooth-Tastatur (Handy, Tablet).',
 'German':'Deutsch','Only matters for the dongle and HID, not for this bridge.':'Nur für Dongle und HID wichtig, nicht für die Bridge.','US English (default)':'US-Englisch (Standard)','Factory setting.':'Werkseinstellung.',
 'Loud (default)':'Laut (Standard)','Quiet':'Leise','Mute':'Stumm','Trigger (default)':'Abzug (Standard)','Scans only while you pull the trigger.':'Scannt nur, wenn man den Abzug drückt.','Automatic (Auto Sense)':'Automatisch (Auto Sense)','Scans by itself as soon as a code is in view.':'Scannt selbst, sobald ein Code im Bild ist.',
