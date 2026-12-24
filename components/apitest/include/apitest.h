@@ -15,9 +15,10 @@
 
 #include <stdbool.h>
 
-/* Starts a test of 1..3 runs on its own task. false = one is already running
+/* host: empty = api.myfilametrics.com; another host serves as a control
+ * (is it this server, or TLS on the bridge in general?). Starts a test of 1..3 runs on its own task. false = one is already running
  * or the task could not be created. */
-bool apitest_start(const char *key, int runs);
+bool apitest_start(const char *key, const char *host, int runs);
 
 /* 0 = nothing run yet, 1 = running, 2 = finished. When finished, *json is a
  * malloc'd copy of the result that the caller frees (else NULL). */

@@ -2,6 +2,10 @@
 
 Newest first. The number in `VERSION` is the firmware version: new features raise the middle number, fixes the last one. Every change to the firmware raises it (CI checks this); documentation-only changes do not. The setup page shows the entries newer than the running version when an update is available.
 
+## 1.4.1 - 2026-12-24
+
+- Connection test: the result now includes the TLS and certificate messages of the run, and the test host can be changed (a control against another server). No change to scanning.
+
 ## 1.4.0 - 2026-12-24
 
 - Overview: a connection test for the Filametrics API (measurement only). It reads `GET /api/usage/` once or twice and shows time (DNS, secure connection, first answer), free memory before, during and after, and whether the clock could be set. An API key is optional and is not stored. Nothing is booked. Firmware now includes TLS and the certificate bundle.
