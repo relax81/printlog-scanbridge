@@ -8,6 +8,10 @@ across rebrands of the same OEM firmware -- `juitnow/juit-alacrity-setup`
 documents 274 of the same codes for an "Alacrity" scanner, and NETUM units
 behave identically -- so the facts below likely apply to those too.
 
+## Using the scanner with a phone
+
+The bridge can release the scanner by button, barcode or from a phone app. See [handover.md](handover.md).
+
 ## Getting the scanner into BLE mode
 
 Four barcodes, in order, encoded as plain ASCII in Code 128 — so they can be

@@ -25,11 +25,23 @@ typedef struct {
     int      battery_pct;     /* the scanner's, -1 unknown */
     int      rssi_dbm;        /* Bluetooth link, 0 unknown (last value while asleep) */
     uint32_t scans;           /* since boot */
+    int      release_left_s;  /* scanner released for a phone: seconds left, -1 = not released */
     bool     fm_mode;         /* running in Filametrics mode (else MQTT) */
     int      fm_queued;       /* bookings waiting for Filametrics */
     bool     fm_paused;       /* queue stopped on a refused key, the free plan or a missing password */
     int      fm_wait_s;       /* seconds left for the place, -1 = none held */
 } portal_status_t;
+
+/* Phone-app handover (see docs/handover.md). */
+enum { HO_STATUS, HO_RELEASE, HO_KEEPALIVE, HO_TAKE };
+enum { HO_CONNECTED, HO_CONNECTING, HO_RELEASING, HO_RELEASED };
+typedef struct {
+    int      state;          /* HO_CONNECTED .. HO_RELEASED */
+    int      by;             /* released by: 0 nobody, 1 app, 2 button, 3 barcode */
+    int      lease_left_s;   /* this client's lease, -1 none */
+    int      battery;        /* -1 unknown */
+    uint32_t boot;           /* changes at every restart of the bridge */
+} portal_handover_t;
 
 enum { PORTAL_EV_INFO, PORTAL_EV_SCAN, PORTAL_EV_OK, PORTAL_EV_WARN, PORTAL_EV_ERROR };
 
@@ -43,6 +55,10 @@ typedef struct {
     /* Settings pushed to the scanner itself; see ble_scanner_set(). */
     int  (*scanner_set)(const char *slot, const char *value);
     bool (*scanner_get)(int idx, const char **name, char *value, size_t len, int *state);
+    /* minutes 1..240 lets go of the scanner for that long, 999 until taken back, 0 takes it back. */
+    void (*scanner_release)(int minutes);
+    /* Returns 0, or 409 when a keepalive names a lease that does not exist. */
+    int  (*handover)(int act, const char *client, bool lease, portal_handover_t *out);
 } portal_callbacks_t;
 
 /* Starts the web server for the setup page. It stays up for the life of the

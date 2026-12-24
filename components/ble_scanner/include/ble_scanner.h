@@ -59,8 +59,20 @@ bool ble_scanner_is_linked(void);
 void ble_scanner_status(char *out, size_t len);
 
 /* Link state as numbers: state 0 = never found since start, 1 = connected,
- * 2 = asleep or away; seen_s = seconds since it was last seen (-1 never). */
+ * 2 = asleep or away, 3 = released for a phone; seen_s = seconds since it was last seen (-1 never). */
 void ble_scanner_info(int *state, int *seen_s, uint32_t *scans);
+
+/* Lets go of the scanner for `minutes` (0 = no time limit) and does not look
+ * for it again until the time is up, ble_scanner_resume() is called or the
+ * bridge restarts. For
+ * using the scanner with a phone. Safe from any task. */
+void ble_scanner_release(uint32_t minutes);
+
+/* Ends a release early; scanning starts again at once. */
+void ble_scanner_resume(void);
+
+/* Seconds left of a release; -1 when not released, -2 when it has no end. */
+int ble_scanner_release_left_s(void);
 
 /* Human-readable state for a person: connected, never found, or asleep and
  * last seen N minutes ago. Safe from any task. */

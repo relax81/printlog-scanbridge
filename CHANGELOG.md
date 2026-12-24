@@ -2,6 +2,13 @@
 
 Newest first. The number in `VERSION` is the firmware version: new features raise the middle number, fixes the last one. Every change to the firmware raises it (CI checks this); documentation-only changes do not. The setup page shows the entries newer than the running version when an update is available.
 
+## 1.6.0 - 2026-12-24
+
+- Use the scanner with a phone: the Overview has a new "Release for a phone" button (15 minutes, 1 hour, 4 hours or until taken back). The bridge disconnects the scanner and stops looking for it, so the phone can connect. It takes the scanner back when the time is up, on "Take back now", or after a restart. The Scanner card shows how long is left.
+- The same from the scanner itself: new barcodes in the Codes tab (`SB-RELEASE-15`, `SB-RELEASE-60`, and `SB-RELEASE-HOLD` for no time limit). The bridge handles them itself and never sends them to MQTT or Filametrics, in either mode.
+- Phone app handover over WiFi (no cloud, no MQTT): `/api/handover` with its own secret key, no page password. Settings → "Phone app" shows a pairing QR code and can make a new key. See [docs/handover.md](docs/handover.md).
+- Every barcode in the Codes tab can be saved as a PNG image.
+
 ## 1.5.2 - 2026-12-24
 
 - Filametrics mode: the API key is only kept (and used) while the setup page has a password. Saving a key without one is refused with a hint; removing the password needs the key removed first.

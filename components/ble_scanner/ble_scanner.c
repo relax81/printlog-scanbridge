@@ -916,8 +916,29 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
     }
 }
 
+/*
+ * Release: the bridge lets go of the scanner for a while so a phone can use it.
+ * A plain disconnect would not hold, because the scanner advertises again at
+ * once and the scan below picks it straight back up. So while released no
+ * scan is started at all. The pause ends by its timer, by resume, or by a
+ * restart (it is not saved).
+ */
+static volatile bool    s_released;
+static int64_t          s_release_until_us;
+static esp_timer_handle_t s_release_timer;
+
+static void release_timer_cb(void *arg)
+{
+    (void)arg;
+    ble_scanner_resume();
+}
+
 static void start_scan(void)
 {
+    if (s_released) {
+        ESP_LOGI(TAG, "released for a phone; not scanning");
+        return;
+    }
     struct ble_gap_disc_params p = {
         .itvl = 96,       /* 96 * 0.625 ms = 60 ms */
         .window = 48,     /* 50% duty; leaves radio time for WiFi later */
@@ -976,6 +997,61 @@ static void on_sync(void)
 
 /* ------------------------------------------------------------------ */
 /* public interface                                                    */
+
+void ble_scanner_release(uint32_t minutes)
+{
+    if (s_release_timer == NULL) {
+        const esp_timer_create_args_t a = {
+            .callback = release_timer_cb, .name = "ble_release",
+        };
+        if (esp_timer_create(&a, &s_release_timer) != ESP_OK) {
+            return;
+        }
+    }
+    esp_timer_stop(s_release_timer);
+    s_released = true;
+    if (minutes == 0) {
+        s_release_until_us = 0;     /* until ble_scanner_resume() */
+    } else {
+        s_release_until_us = esp_timer_get_time() + (int64_t)minutes * 60 * 1000000;
+        esp_timer_start_once(s_release_timer, (uint64_t)minutes * 60 * 1000000);
+    }
+    ESP_LOGW(TAG, "releasing the scanner for %u min (0 = until taken back)", (unsigned)minutes);
+
+    ble_gap_disc_cancel();
+    ble_gap_conn_cancel();
+    if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+    }
+}
+
+void ble_scanner_resume(void)
+{
+    if (!s_released) {
+        return;
+    }
+    s_released = false;
+    s_release_until_us = 0;
+    if (s_release_timer != NULL) {
+        esp_timer_stop(s_release_timer);
+    }
+    ESP_LOGI(TAG, "scanner taken back");
+    if (s_conn_handle == BLE_HS_CONN_HANDLE_NONE) {
+        start_scan();
+    }
+}
+
+int ble_scanner_release_left_s(void)
+{
+    if (!s_released) {
+        return -1;
+    }
+    if (s_release_until_us == 0) {
+        return -2;
+    }
+    int64_t left = (s_release_until_us - esp_timer_get_time()) / 1000000;
+    return left < 0 ? 0 : (int)left;
+}
 
 static void host_task(void *param)
 {
@@ -1139,10 +1215,14 @@ void ble_scanner_status(char *out, size_t len)
 
 void ble_scanner_info(int *state, int *seen_s, uint32_t *scans)
 {
-    /* 0 = never found since start, 1 = connected, 2 = asleep or away. */
+    /* 0 = never found since start, 1 = connected, 2 = asleep or away,
+     * 3 = released for a phone. */
     int64_t now = esp_timer_get_time();
     int64_t last = s_last_linked_us > s_found_us ? s_last_linked_us : s_found_us;
-    if (s_linked) {
+    if (s_released) {
+        *state = 3;
+        *seen_s = last == 0 ? -1 : (int)((now - last) / 1000000);
+    } else if (s_linked) {
         *state = 1;
         *seen_s = 0;
     } else if (last == 0) {
@@ -1161,7 +1241,13 @@ void ble_scanner_summary(char *out, size_t len)
      * "not connected" is the normal state and has to be told apart from
      * "never found". */
     int64_t now = esp_timer_get_time();
-    if (s_linked) {
+    if (s_released) {
+        if (ble_scanner_release_left_s() >= 0) {
+            snprintf(out, len, "released for a phone, %d min left", (ble_scanner_release_left_s() + 59) / 60);
+        } else {
+            snprintf(out, len, "released for a phone until taken back");
+        }
+    } else if (s_linked) {
         int bat = -1;
         ble_scanner_battery(&bat, NULL);
         if (bat >= 0) {
