@@ -78,7 +78,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
   <div class="row"><div><label data-i="Sleep after"></label><select id="sc_sleep" onchange="setSc('sleep')"><option value="" data-i="not changed"></option><option value="02">1 min</option><option value="06">3 min</option><option value="10">5 min</option><option value="20">10 min</option><option value="60">30 min</option><option value="&lt;0">1 h</option><option value="H0">2 h</option><option value="00" data-i="Never"></option></select><small id="scs_sleep"></small></div>
   <div><label data-i="Vibration (not every model has it)"></label><select id="sc_vibration" onchange="setSc('vibration')"><option value="" data-i="not changed"></option><option value="0" data-i="Off"></option><option value="1" data-i="On"></option></select><small id="scs_vibration"></small></div></div></div>
  <div class="card"><h3 data-i="Try it"></h3><div class="mut" data-i="Plays on the pins that are saved."></div>
-  <button class="s" onclick="fb(this,()=>t('beep'),'ok')" data-i="Beep"></button>
+  <button class="s" onclick="fb(this,()=>t('beep',null,'now'),'ok')" data-i="Beep"></button>
   <button class="s" onclick="fb(this,()=>t('led','red'),'ok')" data-i="Red"></button>
   <button class="s" onclick="fb(this,()=>t('led','green'),'ok')" data-i="Green"></button>
   <button class="s" onclick="fb(this,()=>t('led','blue'),'ok')" data-i="Blue"></button></div>
