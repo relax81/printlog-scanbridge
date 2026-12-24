@@ -17,12 +17,10 @@ it publishes every scan as JSON to a topic you choose and shows whatever colour
 a reply on another topic asks for. Home Assistant, Node-RED, a `mosquitto_sub`
 one-liner, an inventory or a checkout desk work the same way.
 
-[![Overview](docs/images/uebersicht-light.png#gh-light-mode-only)](docs/images/uebersicht-light.png)
-[![Overview](docs/images/uebersicht-dark.png#gh-dark-mode-only)](docs/images/uebersicht-dark.png)
-[![Codes tab](docs/images/scanner-codes-light.png#gh-light-mode-only)](docs/images/scanner-codes-light.png)
-[![Codes tab](docs/images/scanner-codes-dark.png#gh-dark-mode-only)](docs/images/scanner-codes-dark.png)
+[![Overview](docs/images/uebersicht-dark.png)](docs/images/uebersicht-dark.png)
+[![Codes tab](docs/images/scanner-codes-dark.png)](docs/images/scanner-codes-dark.png)
 
-*The setup page the bridge serves on your network (example data; click to enlarge). More: [log](docs/images/log-light.png), settings on a phone ([light](docs/images/settings-light.png), [dark](docs/images/settings-dark.png)).*
+*The setup page the bridge serves on your network (example data; click to enlarge). More: [log](docs/images/log-dark.png), [settings on a phone](docs/images/settings-dark.png).*
 
 ## What you get
 
