@@ -17,10 +17,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # The running version is the last commit that changed the firmware, so a
-      # documentation-only commit does not look like a new version on the page.
-      - name: Firmware revision
-        run: git log -1 --format=%h -- main components CMakeLists.txt partitions.csv 'sdkconfig.defaults*' > version.txt
+      # Every firmware change must come with a new number in VERSION; a
+      # documentation-only change does not need one.
+      - name: Version bump check
+        if: github.event_name == 'pull_request' && matrix.target == 'esp32s3'
+        run: |
+          base=$(git merge-base origin/${{ github.base_ref }} HEAD)
+          if [ -n "$(git diff --name-only "$base" HEAD -- main components CMakeLists.txt partitions.csv 'sdkconfig.defaults*')" ] \
+             && git diff --quiet "$base" HEAD -- VERSION; then
+            echo "::error::The firmware changed but VERSION was not raised (see CHANGELOG.md)"
+            exit 1
+          fi
+      - name: Check the changelog
+        run: python3 tools/release_info.py > /dev/null
+      # The running version is VERSION plus the last commit that changed the
+      # firmware, for example 1.2.0+4b2c772.
+      - name: Firmware version
+        run: echo "$(cat VERSION)+$(git log -1 --format=%h -- main components CMakeLists.txt partitions.csv 'sdkconfig.defaults*')" > version.txt
       - name: Build (ESP-IDF 6.0.2, ${{ matrix.target }})
         uses: espressif/esp-idf-ci-action@v1
         with:
@@ -74,16 +87,19 @@ jobs:
           cp firmware/esp32s3-ota.bin firmware/esp32c5-ota.bin public/firmware/
           VERSION="$(git rev-parse --short HEAD)"
           FW="$(git log -1 --format=%h -- main components CMakeLists.txt partitions.csv 'sdkconfig.defaults*')"
+          python3 tools/release_info.py > release.json
           python3 - "$VERSION" "$FW" <<'PY'
           import json, sys
+          rel = json.load(open("release.json"))
           chips = {"ESP32-S3": "esp32s3", "ESP32-C5": "esp32c5"}
           builds = [{"chipFamily": c, "parts": json.load(open(f"firmware/{t}-parts.json"))}
                     for c, t in chips.items()]
-          json.dump({"name": "printlog scan-bridge", "version": sys.argv[1], "fw": sys.argv[2],
+          json.dump({"name": "printlog scan-bridge", "version": rel["version"], "build": sys.argv[1], "fw": sys.argv[2],
+                     "changes": rel["changes"],
                      "new_install_prompt_erase": True, "builds": builds},
                     open("public/manifest.json", "w"), indent=1)
           PY
-          sed -i "s/__VERSION__/${VERSION}/" public/index.html
+          sed -i "s/__VERSION__/v$(cat VERSION) (${VERSION})/" public/index.html
           touch public/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -105,3 +121,32 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  release:
+    if: github.event_name != 'pull_request'
+    # A GitHub release per version, created once. Must not turn the build red.
+    continue-on-error: true
+    needs: site
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: firmware-*
+          merge-multiple: true
+          path: firmware
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="$(cat VERSION)"
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "v$V already released"; exit 0
+          fi
+          python3 tools/release_info.py --notes > notes.md
+          cp firmware/esp32s3-ota.bin "scanbridge-v$V-esp32s3.bin"
+          cp firmware/esp32c5-ota.bin "scanbridge-v$V-esp32c5.bin"
+          gh release create "v$V" --target "$GITHUB_SHA" --title "v$V" --notes-file notes.md \
+            "scanbridge-v$V-esp32s3.bin" "scanbridge-v$V-esp32c5.bin"

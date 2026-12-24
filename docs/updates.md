@@ -27,8 +27,12 @@ The same rules apply as for the other update path: the setup page password
 and same-origin check, a refusal of anything that is not scanbridge firmware
 for this chip, the scan queue is drained before the restart, and the new image
 only stays if it reaches the broker. Settings are kept (the update does not
-touch the settings partition). The version is the last commit that changed the firmware, so
-documentation-only changes do not show up as an update.
+touch the settings partition). The version is the number in `VERSION`
+(`v1.2.3`; new features raise the middle number, fixes the last one),
+and the page lists what is new from `CHANGELOG.md`. Documentation-only changes
+do not raise it, so they never show up as an update. CI refuses a pull request
+that changes the firmware without raising `VERSION`, and creates a GitHub
+release with the images for each new version.
 
 The first build that has this button must be flashed once through the
 [web flasher](https://relax81.github.io/printlog-scanbridge/) (without
