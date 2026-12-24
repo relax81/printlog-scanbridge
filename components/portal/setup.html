@@ -67,7 +67,8 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
   <div class="kv"><span data-i="Running for"></span><span id="up">-</span></div>
   <div class="kv"><span data-i="Free memory"></span><span id="hp">-</span></div>
   <div class="kv"><span data-i="Firmware"></span><span id="fw">-</span></div>
-  <div class="kv"><span data-i="Setup hotspot"></span><span id="hs">-</span></div></div>
+  <div class="kv"><span data-i="Setup hotspot"></span><span id="hs">-</span></div>
+  <div class="kv"><span data-i="Project and updates"></span><a href="https://github.com/relax81/printlog-scanbridge" target="_blank" rel="noopener">GitHub &#8599;</a></div></div>
  <div class="card hide" id="scc" style="grid-column:1/-1"><h3 data-i="Scanner settings"></h3>
   <div class="mut" data-i="Sent to the scanner over Bluetooth, which keeps them. The scanner cannot tell the bridge what is set now, so the lists show only what was sent since the bridge started. Each change makes the scanner beep. If it sleeps, the change waits until you pull the trigger."></div>
   <div class="row"><div><label data-i="Beep volume"></label><select id="sc_volume" onchange="setSc('volume')"><option value="" data-i="not changed"></option><option value="0" data-i="Mute"></option><option value="1" data-i="Loud"></option><option value="2" data-i="Medium"></option><option value="3" data-i="Quiet"></option></select><small id="scs_volume"></small></div>
@@ -104,7 +105,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
 
 <h2 data-i="Status LED behaviour"></h2>
 <div class="row"><div><label data-i="Mode"></label><select id="lmode"><option value="1" data-i="Only when needed"></option><option value="0" data-i="Always on"></option><option value="2" data-i="Off"></option></select></div>
-<div><label><span data-i="Brightness"></span> <span id="lbv"></span></label><input id="lbr" type="range" min="5" max="100" step="5" oninput="$('lbv').textContent=this.value+' %'"></div></div>
+<div><label><span data-i="Brightness"></span> <span id="lbv"></span></label><input id="lbr" type="range" min="5" max="100" step="5" oninput="$('lbv').textContent=this.value+' %'" onchange="t('led','white')"></div></div>
 <div class="mut" data-i="Only when needed: dark at rest, lights up for a scan and the answer to it, and blinks amber every few seconds while WiFi or the broker is down. A sleeping scanner is normal and not shown as a fault. Off: never lit, except the Try-it buttons and a short purple flash when the setup hotspot opens. Applies after saving."></div>
 <h2 data-i="Pins"></h2><div class="mut" data-i="GPIO number, -1 = not fitted. Applies after saving."></div>
 <div class="row"><div><label data-i="Status LED (WS2812)"></label><input id="led" type="number" min="-1" max="48">
@@ -116,16 +117,19 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
 <div class="row"><div><label data-i="WiFi lamp (plain LED)"></label><input id="lamp" type="number" min="-1" max="48"></div>
 <div><label data-i="Lamp wiring"></label><select id="low"><option value="0">active high</option><option value="1">active low</option></select></div></div>
 
-<h2 data-i="Buzzer sound"></h2>
+<h2 data-i="Sounds"></h2>
 <label class="sw"><input id="bon" type="checkbox"><span class="tg"></span><span data-i="Buzzer on"></span></label>
-<div class="mut" data-i="It only sounds for errors. The scanner confirms a good scan by itself."></div>
-<div class="row"><div><label data-i="Error sound"></label><select id="bpat"><option value="0" data-i="Short"></option><option value="1" data-i="Double"></option><option value="2" data-i="Triple"></option><option value="3" data-i="Falling"></option></select></div>
-<div><label><span data-i="Volume"></span> <small id="bvv"></small></label><input id="bvol" type="range" min="1" max="100" step="1" oninput="$('bvv').textContent=this.value" onchange="beepNow()"></div></div>
-<label><span data-i="Pitch"></span> <small id="bfv"></small></label><input id="bfreq" type="range" min="500" max="4000" step="100" oninput="$('bfv').textContent=this.value+' Hz'">
-<label class="sw"><input id="bund" type="checkbox"><span class="tg"></span><span data-i="Also beep when a scan cannot be delivered (no WiFi or MQTT)"></span></label>
-<button class="s" onclick="fb(this,()=>t('beep'))" data-i="Listen"></button>
-<div class="mut" data-i="Listen plays right away, without saving."></div>
-<div class="mut" data-i="Volume: moving the slider plays the sound. A higher number is not louder on every buzzer, so set it by ear."></div>
+<div class="mut" data-i="Pick a sound for each event. A good scan stays silent: the scanner confirms it by itself. Each play button plays right away, without saving."></div>
+<div id="evs"></div>
+<label><span data-i="Custom melody (RTTTL)"></span></label>
+<div class="row"><div style="flex:3"><input id="rtttl" type="text" maxlength="100" placeholder="name:d=8,o=6,b=180:c,e,g,2c7"></div>
+<div><button class="s" onclick="fb(this,()=>t('beep',null,10))" data-i="Listen"></button></div></div>
+<div class="mut" data-i="Choose Custom melody in the list above to use it. RTTTL is the old ring-tone text format: name:d=default length,o=octave,b=tempo:notes, for example 8c 8e 8g 2c7. p is a pause."></div>
+<div class="row"><div><label><span data-i="Volume"></span> <small id="bvv"></small></label><input id="bvol" type="range" min="1" max="100" step="1" oninput="$('bvv').textContent=this.value" onchange="beepNow()"></div>
+<div><label><span data-i="Pitch"></span> <small id="bfv"></small></label><input id="bfreq" type="range" min="500" max="4000" step="100" oninput="$('bfv').textContent=this.value+' Hz'" onchange="beepNow()"></div></div>
+<div class="row"><div><label data-i="Maximum drive (volume 100)"></label><select id="bmax"><option value="8">8 %</option><option value="12">12 %</option><option value="16">16 %</option><option value="25">25 %</option><option value="33">33 %</option><option value="50">50 %</option></select></div>
+<div><label>&nbsp;</label><button class="s" onclick="fb(this,()=>t('beep',null,-1))" data-i="Compare"></button></div></div>
+<div class="mut" data-i="Compare plays six beeps at 8, 12, 16, 25, 33 and 50 %. Pick the loudest one as maximum drive, so that volume 100 really is the loudest this buzzer can do. The pitch slider only applies to the four simple sounds; melodies have their own notes."></div>
 
 <h2 data-i="Setup page password"></h2><small id="upw"></small>
 <label data-i="Password for this page (empty = none)"></label><input id="uipass" type="password" autocomplete="new-password" data-ph="leave empty to keep">
@@ -139,6 +143,7 @@ details.card{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
 <script>
 const $=i=>document.getElementById(i);
 const D={de:{
+"Sounds":"Töne","Pick a sound for each event. A good scan stays silent: the scanner confirms it by itself. Each play button plays right away, without saving.":"Wähle für jedes Ereignis einen Ton. Ein guter Scan bleibt still: das bestätigt der Scanner selbst. Jeder Abspiel-Knopf spielt sofort, ohne zu speichern.","Custom melody (RTTTL)":"Eigene Melodie (RTTTL)","Choose Custom melody in the list above to use it. RTTTL is the old ring-tone text format: name:d=default length,o=octave,b=tempo:notes, for example 8c 8e 8g 2c7. p is a pause.":"Wähle oben „Eigene Melodie“, um sie zu nutzen. RTTTL ist das alte Klingelton-Textformat: Name:d=Standardlänge,o=Oktave,b=Tempo:Noten, zum Beispiel 8c,8e,8g,2c7. p ist eine Pause.","Maximum drive (volume 100)":"Maximale Ansteuerung (Lautstärke 100)","Compare":"Vergleichen","Compare plays six beeps at 8, 12, 16, 25, 33 and 50 %. Pick the loudest one as maximum drive, so that volume 100 really is the loudest this buzzer can do. The pitch slider only applies to the four simple sounds; melodies have their own notes.":"Vergleichen spielt sechs Pieptöne mit 8, 12, 16, 25, 33 und 50 %. Nimm den lautesten als maximale Ansteuerung, dann ist Lautstärke 100 wirklich das Lauteste, was dieser Buzzer kann. Die Tonhöhe gilt nur für die vier einfachen Töne, Melodien haben ihre eigene.","Project and updates":"Projekt und Updates","Off":"Aus","Short":"Kurz","Double":"Doppelt","Triple":"Dreifach","Falling":"Fallend","Happy":"Fröhlich","Sad":"Traurig","Chime":"Glocke","Alarm":"Alarm","Fanfare":"Fanfare","Custom melody":"Eigene Melodie","Bridge ready":"Bridge bereit","Scanner connected":"Scanner verbunden","Error":"Fehler","Scan not delivered":"Scan nicht zugestellt","WiFi or broker lost":"WLAN oder Broker weg","Back online":"Wieder online","Plays once after power-up, when the scanner and the broker are both there.":"Spielt einmal nach dem Einschalten, wenn Scanner und Broker da sind.","Each time the scanner wakes up and connects. Can get annoying.":"Jedes Mal, wenn der Scanner aufwacht und sich verbindet. Kann nerven.","The backend reports an error (for example a rejected scan).":"Das Backend meldet einen Fehler (zum Beispiel ein abgelehnter Scan).","A scan could not be sent (no WiFi or MQTT).":"Ein Scan konnte nicht gesendet werden (kein WLAN oder MQTT).","After about 15 seconds without a broker connection.":"Nach etwa 15 Sekunden ohne Verbindung zum Broker.","The connection is back after it was lost.":"Die Verbindung ist nach einem Ausfall wieder da.",
 'Overview':'Übersicht','Buzzer sound':'Buzzer-Ton','Buzzer on':'Buzzer an','It only sounds for errors. The scanner confirms a good scan by itself.':'Er piept nur bei Fehlern. Einen guten Scan bestätigt der Scanner selbst.','Error sound':'Fehlerton','Short':'Kurz','Double':'Doppelt','Triple':'Dreifach','Falling':'Absteigend','Volume':'Lautstärke','Quiet':'Leise','Medium':'Mittel','Loud':'Laut','Pitch':'Tonhöhe','Also beep when a scan cannot be delivered (no WiFi or MQTT)':'Auch piepen, wenn ein Scan nicht zugestellt werden kann (kein WLAN oder MQTT)','Listen':'Anhören','Listen plays right away, without saving.':'Anhören spielt sofort, ohne zu speichern.','Log':'Log','Settings':'Einstellungen','Scanner':'Scanner','Scans since start':'Scans seit Start','Address':'Adresse','Reconnects':'Verbindungsabbrüche','Device':'Gerät','Running for':'Läuft seit','Free memory':'Freier Speicher','Firmware':'Firmware','Setup hotspot':'Einrichtungs-WLAN','Try it':'Ausprobieren','Plays on the pins that are saved.':'Nutzt die gespeicherten Pins.','Beep':'Piepton','Red':'Rot','Green':'Grün','Blue':'Blau',
 'Nothing yet. Scans and connection changes show up here.':'Noch nichts. Scans und Verbindungswechsel erscheinen hier.','Only the last 40 events are kept, in memory, and they are gone after a restart.':'Es werden nur die letzten 40 Ereignisse im Speicher gehalten; nach einem Neustart sind sie weg.',
 'Network name (2.4 GHz)':'WLAN-Name (2,4 GHz)','Scan for networks':'Netzwerke suchen','Password':'Passwort','Broker address':'Broker-Adresse','User':'Benutzer','Pins':'Pins','GPIO number, -1 = not fitted. Applies after saving.':'GPIO-Nummer, -1 = nicht verbaut. Gilt nach dem Speichern.','Status LED (WS2812)':'Status-LED (WS2812)','Colour order':'Farbreihenfolge',
@@ -331,14 +336,21 @@ async function poll(){
  try{if(cur=='ov'){render(await j('/api/status'));loadSc();}else if(cur=='lg')renderLog(await j('/api/log'));}catch(e){}
  if(cur=='ov'||cur=='lg')timer=setTimeout(poll,cur=='lg'?2500:3000);
 }
-function beepNow(){t('beep');}
-async function t(what,color){try{const r=await post('/api/test',{what,color,pattern:+$('bpat').value,freq:+$('bfreq').value,vol:+$('bvol').value});return r.ok!==false;}catch(e){msg(tr('Test failed'),'err');return false;}}
+const SND=['Off','Short','Double','Triple','Falling','Happy','Sad','Chime','Alarm','Fanfare','Custom melody'];
+const EVS=['Bridge ready','Scanner connected','Error','Scan not delivered','WiFi or broker lost','Back online'];
+const EVH=['Plays once after power-up, when the scanner and the broker are both there.','Each time the scanner wakes up and connects. Can get annoying.','The backend reports an error (for example a rejected scan).','A scan could not be sent (no WiFi or MQTT).','After about 15 seconds without a broker connection.','The connection is back after it was lost.'];
+(function(){let h='';EVS.forEach((e,i)=>{h+='<div class="row"><div><label data-i="'+e+'"></label><select id="s'+i+'">'+SND.map((n,k)=>'<option value="'+k+'" data-i="'+n+'"></option>').join('')+'</select></div><div style="flex:0 0 auto"><label>&nbsp;</label><button class="s" onclick="fb(this,()=>t(\'beep\',null,'+i+'))" aria-label="Play">&#9654;</button></div></div><div class="mut" data-i="'+EVH[i]+'"></div>';});$('evs').innerHTML=h;})();
+function beepNow(){t('beep',null,'now');}
+async function t(what,color,ev){try{const body={what,color,freq:+$('bfreq').value,vol:+$('bvol').value,max:+$('bmax').value,rtttl:$('rtttl').value};
+ if(what=='beep'){body.sound=ev===-1?-1:ev===10?10:ev==='now'?(+$('s2').value||1):+$('s'+ev).value;if(body.sound==0&&ev!==-1)return true;}
+ if(what=='led'&&color=='white')body.bright=+$('lbr').value;
+ const r=await post('/api/test',body);return r.ok!==false;}catch(e){msg(tr('Test failed'),'err');return false;}}
 async function load(){
  const c=await j('/api/config');
  for(const k of['ssid','uri','topic','muser','led','led2','buzzer','lamp'])$(k).value=c[k];
  $('rgb').value=c.rgb?1:0;$('lmode').value=c.led_mode;$('lbr').value=c.led_bright;$('lbv').textContent=c.led_bright+' %';$('low').value=c.lamp_low?1:0;
  $('wp').textContent=c.wifi_pass_set?tr('(one is saved)'):'';$('mp').textContent=c.mqtt_pass_set?tr('(one is saved)'):'';
- $('bon').checked=c.buzzer_on;$('bund').checked=c.buzzer_undelivered;$('bpat').value=c.buzzer_pattern;$('bvol').value=c.buzzer_vol;$('bvv').textContent=c.buzzer_vol;$('bfreq').value=c.buzzer_freq;$('bfv').textContent=c.buzzer_freq+' Hz';
+ $('bon').checked=c.buzzer_on;c.snd.forEach((v,i)=>$('s'+i).value=v);$('rtttl').value=c.rtttl;$('bmax').value=c.buzzer_max;$('bvol').value=c.buzzer_vol;$('bvv').textContent=c.buzzer_vol;$('bfreq').value=c.buzzer_freq;$('bfv').textContent=c.buzzer_freq+' Hz';
  $('upw').textContent=c.ui_pass_set?tr('(set)'):tr('(none)');
 }
 function render_nets(l){const b=$('nets');b.textContent='';l.forEach(n=>{const e=document.createElement('button');e.type='button';e.textContent=n.ssid;const sm=document.createElement('small');sm.textContent=n.rssi+' dBm';e.appendChild(sm);e.onclick=()=>{$('ssid').value=n.ssid;$('wpass').focus();};b.appendChild(e);});}
@@ -356,7 +368,7 @@ async function save(){
  const b={ssid:$('ssid').value,uri:$('uri').value,topic:$('topic').value.trim(),muser:$('muser').value,
   led:+$('led').value,led2:+$('led2').value,buzzer:+$('buzzer').value,lamp:+$('lamp').value,
   rgb:$('rgb').value==='1',lamp_low:$('low').value==='1',
-  led_mode:+$('lmode').value,led_bright:+$('lbr').value,buzzer_on:$('bon').checked,buzzer_undelivered:$('bund').checked,buzzer_pattern:+$('bpat').value,buzzer_vol:+$('bvol').value,buzzer_freq:+$('bfreq').value};
+  led_mode:+$('lmode').value,led_bright:+$('lbr').value,buzzer_on:$('bon').checked,snd:[0,1,2,3,4,5].map(i=>+$('s'+i).value),rtttl:$('rtttl').value.trim(),buzzer_max:+$('bmax').value,buzzer_vol:+$('bvol').value,buzzer_freq:+$('bfreq').value};
  if($('wpass').value)b.wifi_pass=$('wpass').value;
  if($('mpass').value)b.mqtt_pass=$('mpass').value;
  if($('uipass').value)b.ui_pass=$('uipass').value;

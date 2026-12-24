@@ -30,8 +30,10 @@ enum { PORTAL_EV_INFO, PORTAL_EV_SCAN, PORTAL_EV_OK, PORTAL_EV_WARN, PORTAL_EV_E
 
 typedef struct {
     /* Called on the HTTP server task. Both must return quickly. */
-    void (*test_beep)(int pattern, int freq, int vol);
-    void (*test_led)(uint8_t r, uint8_t g, uint8_t b);
+    /* sound < 0: the volume comparison (see buzzer_compare()). */
+    void (*test_beep)(int sound, int freq, int vol, int max_pct, const char *rtttl);
+    /* bright 0 = the saved brightness, else a preview at that percent. */
+    void (*test_led)(uint8_t r, uint8_t g, uint8_t b, int bright);
     void (*status)(portal_status_t *out);
     /* Settings pushed to the scanner itself; see ble_scanner_set(). */
     int  (*scanner_set)(const char *slot, const char *value);

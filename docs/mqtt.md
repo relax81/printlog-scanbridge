@@ -89,7 +89,16 @@ problems that are not an answer to a scan. `beep` is a name (`error`, `warn`,
 `info`) or an object with optional `freq` (200-8000 Hz), `on` (10-1000 ms),
 `off` (0-1000 ms) and `count` (1-10). Everything is clamped; unreadable values
 are ignored. Beeps are queued and played in order (depth 4, extras dropped),
-never blocking a scan.
+never blocking a scan (depth 8).
+
+The setup page also maps the bridge's own events (ready, scanner connected,
+error, scan not delivered, WiFi lost, back online) to sounds and melodies. The
+backend can play the same ones: `"beep":"happy"` or
+`"beep":{"melody":"sad"}`. Names: `short`, `double`, `triple`, `falling`,
+`happy`, `sad`, `chime`, `alarm`, `fanfare`, `custom` (the melody typed on the
+page), or an RTTTL string (`name:d=8,o=6,b=180:c,e,g`, at most 100 characters,
+at most 64 notes and 10 seconds). `"beep":"error"` plays whatever the page
+assigns to *Error*.
 
 ## Only one backend at a time
 

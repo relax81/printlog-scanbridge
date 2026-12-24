@@ -1,5 +1,6 @@
 #include "devcfg.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -24,10 +25,12 @@ void devcfg_defaults(devcfg_t *c)
 #endif
     c->led2_gpio = -1;
     c->buzzer_on = true;
-    c->buzzer_pattern = 2;
+    /* ready: happy, scanner: off, error: triple, undelivered: triple,
+     * net lost: sad, net back: off */
+    c->snd[0] = 5; c->snd[1] = 0; c->snd[2] = 3; c->snd[3] = 3; c->snd[4] = 6; c->snd[5] = 0;
+    c->buzzer_max = 16;
     c->buzzer_freq = 1000;
     c->buzzer_vol = 100;
-    c->buzzer_undelivered = true;
     c->led_mode = 1;
     c->led_bright = 100;
     c->buzzer_gpio = CONFIG_SCANBRIDGE_BUZZER_GPIO;
@@ -79,7 +82,27 @@ void devcfg_load(void)
     get_str(h, "mpass", s_cfg.mqtt_pass, sizeof(s_cfg.mqtt_pass));
     get_str(h, "uipass", s_cfg.ui_pass, sizeof(s_cfg.ui_pass));
     get_int(h, "led", &s_cfg.led_gpio);
-    get_int(h, "bpat", &s_cfg.buzzer_pattern);
+    get_int(h, "bmax", &s_cfg.buzzer_max);
+    if (s_cfg.buzzer_max < 5 || s_cfg.buzzer_max > 50) s_cfg.buzzer_max = 16;
+    {
+        /* Older firmware: one pattern for errors, one switch for undelivered. */
+        int32_t pat;
+        if (nvs_get_i32(h, "bpat", &pat) == ESP_OK && pat >= 0 && pat <= 3) {
+            s_cfg.snd[2] = (int)pat + 1;
+            s_cfg.snd[3] = (int)pat + 1;
+        }
+        int32_t und;
+        if (nvs_get_i32(h, "bund", &und) == ESP_OK && und == 0) {
+            s_cfg.snd[3] = 0;
+        }
+        for (int i = 0; i < 6; i++) {
+            char key[8];
+            snprintf(key, sizeof(key), "snd%d", i);
+            get_int(h, key, &s_cfg.snd[i]);
+            if (s_cfg.snd[i] < 0 || s_cfg.snd[i] > 10) s_cfg.snd[i] = 0;
+        }
+        get_str(h, "rtttl", s_cfg.rtttl, sizeof(s_cfg.rtttl));
+    }
     get_int(h, "bfreq", &s_cfg.buzzer_freq);
     {
         int32_t pv, ov;
@@ -94,7 +117,6 @@ void devcfg_load(void)
         }
     }
     v = s_cfg.buzzer_on; get_int(h, "bon", &v); s_cfg.buzzer_on = v != 0;
-    v = s_cfg.buzzer_undelivered; get_int(h, "bund", &v); s_cfg.buzzer_undelivered = v != 0;
     get_int(h, "led2", &s_cfg.led2_gpio);
     get_int(h, "ledm", &s_cfg.led_mode);
     get_int(h, "ledb", &s_cfg.led_bright);
@@ -120,6 +142,18 @@ static bool pin_ok(int p)
     return p >= -1 && p <= 48;
 }
 
+static bool save_snd(nvs_handle_t h, const devcfg_t *c)
+{
+    for (int i = 0; i < 6; i++) {
+        char key[8];
+        snprintf(key, sizeof(key), "snd%d", i);
+        if (nvs_set_i32(h, key, c->snd[i]) != ESP_OK) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool devcfg_save(const devcfg_t *c)
 {
     if (!pin_ok(c->led_gpio) || !pin_ok(c->led2_gpio) ||
@@ -135,7 +169,15 @@ bool devcfg_save(const devcfg_t *c)
             }
         }
     }
-    if (c->buzzer_pattern < 0 || c->buzzer_pattern > 3 || c->buzzer_vol < 1 ||
+    for (int i = 0; i < 6; i++) {
+        if (c->snd[i] < 0 || c->snd[i] > 10) {
+            return false;
+        }
+    }
+    if (c->buzzer_max < 5 || c->buzzer_max > 50 || strlen(c->rtttl) > 100) {
+        return false;
+    }
+    if (c->buzzer_vol < 1 ||
         c->buzzer_vol > 100 || c->led_mode < 0 || c->led_mode > 2 ||
         c->led_bright < 5 || c->led_bright > 100 || c->buzzer_freq < 200 || c->buzzer_freq > 8000) {
         return false;
@@ -171,11 +213,12 @@ bool devcfg_save(const devcfg_t *c)
         nvs_set_str(h, "mpass", c->mqtt_pass) == ESP_OK &&
         nvs_set_str(h, "uipass", c->ui_pass) == ESP_OK &&
         nvs_set_i32(h, "led", c->led_gpio) == ESP_OK &&
-        nvs_set_i32(h, "bpat", c->buzzer_pattern) == ESP_OK &&
+        nvs_set_i32(h, "bmax", c->buzzer_max) == ESP_OK &&
+        nvs_set_str(h, "rtttl", c->rtttl) == ESP_OK &&
+        save_snd(h, c) &&
         nvs_set_i32(h, "bfreq", c->buzzer_freq) == ESP_OK &&
         nvs_set_i32(h, "bvp", c->buzzer_vol) == ESP_OK &&
         nvs_set_i32(h, "bon", c->buzzer_on) == ESP_OK &&
-        nvs_set_i32(h, "bund", c->buzzer_undelivered) == ESP_OK &&
         nvs_set_i32(h, "led2", c->led2_gpio) == ESP_OK &&
         nvs_set_i32(h, "ledm", c->led_mode) == ESP_OK &&
         nvs_set_i32(h, "ledb", c->led_bright) == ESP_OK &&
