@@ -38,7 +38,7 @@ one-liner, an inventory or a checkout desk work the same way.
   ([printable sheets](docs/scanner-codes/): [EN](docs/scanner-codes/netum-c750-codes-en.pdf),
   [DE](docs/scanner-codes/netum-c750-codes-de.pdf)).
 - **Phone handover**: release the scanner for a phone by button, barcode or app, then take it back ([details](docs/handover.md)).
-- **Optional Filametrics mode**: scan a roll, then its place, and the bridge moves it in Filametrics, no MQTT needed. Switch in the *Connection* tab; both modes keep their settings (an empty spool plus a roll puts the roll on the spool ([details](docs/filametrics.md)).
+- **Optional Filametrics mode**: scan a roll, then its place, and the bridge moves it in Filametrics, no MQTT needed. Switch in the *Connection* tab; both modes keep their settings; an empty spool plus a roll puts the roll on the spool ([details](docs/filametrics.md)).
 - **Updates keep your settings**, from the page, over USB or over MQTT.
 
 ## Quick start
