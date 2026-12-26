@@ -55,7 +55,10 @@ static const char *kind_name(fm_kind_t k)
 static void on_booking(const fmc_result_t *r)
 {
     char t[160];
-    if (r->ok) {
+    if (r->ok && r->load) {
+        snprintf(t, sizeof(t), r->dry ? "dry run: would put roll %s on the spool" : "roll %s put on the spool",
+                 r->item);
+    } else if (r->ok) {
         snprintf(t, sizeof(t), r->dry ? "dry run: would move %s%s%s" : "moved %s%s%s", r->item,
                  r->place[0] ? " to " : "", r->place);
     } else if (r->refused) {
@@ -77,8 +80,33 @@ static void handle_out(const fm_out_t *o, fmm_event_t *evp)
         short_id(o->item.id, a);
         snprintf(t, sizeof(t), "%s %s%s: now scan the place", kind_name(o->item.kind), a,
                  o->act == FM_ACT_REPLACED ? " (replaces the one before)" : "");
-        emit(o->act == FM_ACT_REPLACED ? FMM_REPLACED : FMM_ITEM, t, NULL,
-             (unsigned)devcfg()->fm_window * 1000);
+        {
+            /* A spool: is it empty? Then the refill roll is what comes next, and
+             * the bridge says so with its own sound and light. Not knowing
+             * (offline, no key) just means the ordinary sound. */
+            bool empty = false;
+            fmm_event_t ev = o->act == FM_ACT_REPLACED ? FMM_REPLACED : FMM_ITEM;
+            if (o->item.kind == FM_KIND_SPOOL && devcfg()->fm_refill &&
+                fmclient_spool_empty(o->item.id, &empty) && empty) {
+                ev = FMM_EMPTY;
+                snprintf(t, sizeof(t), "empty spool %s: scan the refill roll", a);
+            }
+            emit(ev, t, NULL, (unsigned)devcfg()->fm_window * 1000);
+        }
+        break;
+    case FM_ACT_LOAD:
+        short_id(o->item.id, a);
+        short_id(o->target.id, b);
+        snprintf(t, sizeof(t), "putting roll %s on spool %s", a, b);
+        emit(FMM_BOOKING, t, NULL, 0);
+        if (!fmclient_load(o->item.id, o->target.id)) {
+            fmc_result_t r;
+            memset(&r, 0, sizeof(r));
+            r.refused = true;
+            strlcpy(r.reason, "full", sizeof(r.reason));
+            strlcpy(r.detail, "too many bookings waiting", sizeof(r.detail));
+            on_booking(&r);
+        }
         break;
     case FM_ACT_BOOK:
         short_id(o->item.id, a);
@@ -209,6 +237,7 @@ void fmmode_start(const fmm_callbacks_t *cb)
     }
     const devcfg_t *c = devcfg();
     fm_flow_init(&s_flow, (uint32_t)c->fm_window * 1000, (uint32_t)c->fm_remind * 1000, c->fm_replace);
+    s_flow.refill = c->fm_refill;
     s_mu = xSemaphoreCreateMutex();
     s_q = xQueueCreate(SCANQ_DEPTH, sizeof(scan_t));
     const fmc_callbacks_t fc = { .on_result = on_booking };

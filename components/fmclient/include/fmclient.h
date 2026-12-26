@@ -28,6 +28,7 @@ typedef struct {
     bool dry;
     bool queued;         /* not done, kept for a retry (or parked) */
     bool refused;        /* Filametrics said no for good; the booking is dropped */
+    bool load;           /* a refill (roll put on an empty spool), not a move */
     char reason[16];     /* short code: moved dry net time rate auth pro server notfound empty refused */
     char place[48];      /* name of the place, when known */
     char detail[96];     /* what Filametrics said, shortened */
@@ -40,7 +41,7 @@ typedef struct {
 } fmc_callbacks_t;
 
 typedef struct {
-    char    kind;            /* 's' spool, 'f' roll */
+    char    kind;            /* 's' spool, 'f' roll, 'l' refill (item = roll, place = spool) */
     char    item[9];
     char    place[9];
     int     tries;
@@ -62,6 +63,15 @@ bool fmclient_resolve(const char *qr_uuid, fm_code_t *out, fmc_result_t *err);
 
 /* Queues a booking and starts working on it. false: the queue is full. */
 bool fmclient_book(fm_kind_t item_kind, const char *item_id, const char *place_id);
+
+/* Queues a refill: the roll is put on the spool (PATCH /api/spools/<id>/swap-filament).
+ * Only done if the spool is empty; a spool that has a roll is refused. */
+bool fmclient_load(const char *roll_id, const char *spool_id);
+
+/* Asks whether a spool has no roll on it (one GET, blocks for it). Returns false
+ * when that could not be found out (no key, no network, an error): treat it as
+ * "unknown", not as "full". */
+bool fmclient_spool_empty(const char *spool_id, bool *empty);
 
 int  fmclient_queued(void);
 bool fmclient_paused(void);          /* head of the queue is parked: key, plan or password */

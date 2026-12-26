@@ -550,6 +550,11 @@ static void on_fm_event(fmm_event_t ev, const char *text, const fmc_result_t *r,
         buzzer_event(BEV_ITEM);
         fm_light(60, 0, 120, 1, window_ms, false);          /* violet: waiting for the place */
         break;
+    case FMM_EMPTY:
+        type = PORTAL_EV_OK;
+        buzzer_event(BEV_EMPTY);                            /* its own sound: an empty spool */
+        fm_light(90, 40, 0, 1, window_ms, false);           /* orange: waiting for the refill roll */
+        break;
     case FMM_BOOKING:
         fm_light(70, 50, 0, 0, 30000, true);                /* yellow, pulsing: working */
         break;

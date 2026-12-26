@@ -49,6 +49,8 @@ typedef enum {
     FM_ACT_WRONG_ERR,    /* not a Filametrics code */
     FM_ACT_RESOLVE,      /* a .../qrcodes/<uuid> label: look it up (out->item.id), then fm_flow_feed() */
     FM_ACT_SECOND_ERR,   /* another thing while one is held (replacing is off) */
+    FM_ACT_LOAD,         /* a spool and a roll, in either order: put the roll on the spool
+                          * (out->item = the roll, out->target = the spool) */
 } fm_act_t;
 
 typedef struct {
@@ -65,6 +67,8 @@ typedef enum {
 
 typedef struct {
     bool      replace;       /* a second thing replaces the held one */
+    bool      refill;        /* a spool and a roll together mean "put the roll on the spool"
+                              * (fm_flow_init leaves it off; the caller sets it) */
     uint32_t  window_ms;
     uint32_t  remind_ms;     /* 0 = no reminder */
     bool      holding;

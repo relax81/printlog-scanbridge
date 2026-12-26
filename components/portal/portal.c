@@ -308,6 +308,7 @@ static esp_err_t h_get_config(httpd_req_t *req)
     cJSON_AddNumberToObject(o, "fm_window", c->fm_window);
     cJSON_AddNumberToObject(o, "fm_remind", c->fm_remind);
     cJSON_AddBoolToObject(o, "fm_replace", c->fm_replace);
+    cJSON_AddBoolToObject(o, "fm_refill", c->fm_refill);
     {
         cJSON *snd = cJSON_AddArrayToObject(o, "snd");
         for (int i = 0; i < DEVCFG_SND; i++) {
@@ -549,6 +550,7 @@ static esp_err_t h_post_config(httpd_req_t *req)
     take_int(in, "fm_remind", &c.fm_remind);
     take_bool(in, "fm_live", &c.fm_live);
     take_bool(in, "fm_replace", &c.fm_replace);
+    take_bool(in, "fm_refill", &c.fm_refill);
     take_str(in, "fm_key", c.fm_key, sizeof(c.fm_key));   /* the page sends it only when typed */
     {
         bool clear = false;

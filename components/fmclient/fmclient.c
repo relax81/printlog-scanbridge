@@ -352,6 +352,59 @@ static bool precheck(fmc_result_t *r)
     return true;
 }
 
+/* The roll's id on a spool, from a GET /api/spools/<id> answer (empty = none). */
+static void spool_roll(const char *resp, char *roll, size_t n)
+{
+    const char *body = strstr(resp, "\r\n\r\n");
+    const char *f = body ? strstr(body, "\"filament\"") : NULL;
+    roll[0] = 0;
+    if (f != NULL) {
+        const char *q = f + strlen("\"filament\"");
+        while (*q == ' ' || *q == ':') q++;
+        if (*q == '{') {
+            json_str(q, "id", roll, n);
+        }
+    }
+}
+
+/* A refill: the roll (j->item) goes on the empty spool (j->place). */
+static void process_load(const job_t *j, fmc_result_t *r, int *retry_after_s, char *resp)
+{
+    http_t h;
+    char path[80], body[80], have[FM_ID_LEN];
+    r->load = true;
+    snprintf(path, sizeof(path), "/api/spools/%s", j->place);
+    http_do("GET", path, NULL, resp, GET_CAP, &h);
+    *retry_after_s = h.retry_after_s;
+    if (h.status != 200) {
+        classify(&h, resp, r);
+        return;
+    }
+    spool_roll(resp, have, sizeof(have));
+    if (is_uuid(have)) {                /* never overwrite a roll that is on it */
+        set_reason(r, "notempty");
+        r->refused = true;
+        strlcpy(r->detail, "the spool already has a roll", sizeof(r->detail));
+        return;
+    }
+    if (!devcfg()->fm_live) {
+        r->ok = true;
+        r->dry = true;
+        set_reason(r, "dry");
+        return;
+    }
+    snprintf(path, sizeof(path), "/api/spools/%s/swap-filament", j->place);
+    snprintf(body, sizeof(body), "{\"new_filament_id\":\"%s\"}", j->item);
+    http_do("PATCH", path, body, resp, PATCH_CAP, &h);
+    *retry_after_s = h.retry_after_s;
+    if (h.status == 200) {
+        r->ok = true;
+        set_reason(r, "loaded");
+    } else {
+        classify(&h, resp, r);
+    }
+}
+
 static void process(const job_t *j, fmc_result_t *r, int *retry_after_s)
 {
     memset(r, 0, sizeof(*r));
@@ -372,6 +425,11 @@ static void process(const job_t *j, fmc_result_t *r, int *retry_after_s)
     char roll[FM_ID_LEN];
     strlcpy(roll, j->item, sizeof(roll));
 
+    if (j->kind == 'l') {
+        process_load(j, r, retry_after_s, resp);
+        free(resp);
+        return;
+    }
     if (j->kind == 's') {
         char path[64];
         snprintf(path, sizeof(path), "/api/spools/%s", j->item);
@@ -382,16 +440,7 @@ static void process(const job_t *j, fmc_result_t *r, int *retry_after_s)
             free(resp);
             return;
         }
-        const char *body = strstr(resp, "\r\n\r\n");
-        const char *f = body ? strstr(body, "\"filament\"") : NULL;
-        roll[0] = 0;
-        if (f != NULL) {
-            const char *q = f + strlen("\"filament\"");
-            while (*q == ' ' || *q == ':') q++;
-            if (*q == '{') {
-                json_str(q, "id", roll, sizeof(roll));
-            }
-        }
+        spool_roll(resp, roll, sizeof(roll));
         if (!is_uuid(roll)) {
             set_reason(r, "empty");
             r->refused = true;
@@ -650,7 +699,43 @@ void fmclient_init(const fmc_callbacks_t *cb)
     }
 }
 
+static bool enqueue(char kind, const char *item_id, const char *place_id);
+
 bool fmclient_book(fm_kind_t item_kind, const char *item_id, const char *place_id)
+{
+    return enqueue(item_kind == FM_KIND_SPOOL ? 's' : 'f', item_id, place_id);
+}
+
+bool fmclient_load(const char *roll_id, const char *spool_id)
+{
+    return enqueue('l', roll_id, spool_id);
+}
+
+bool fmclient_spool_empty(const char *spool_id, bool *empty)
+{
+    fmc_result_t r;
+    memset(&r, 0, sizeof(r));
+    if (!precheck(&r)) {
+        return false;
+    }
+    char *resp = malloc(GET_CAP);
+    if (resp == NULL) {
+        return false;
+    }
+    char path[64], have[FM_ID_LEN];
+    http_t h;
+    snprintf(path, sizeof(path), "/api/spools/%s", spool_id);
+    http_do("GET", path, NULL, resp, GET_CAP, &h);
+    bool ok = h.status == 200;
+    if (ok) {
+        spool_roll(resp, have, sizeof(have));
+        *empty = !is_uuid(have);
+    }
+    free(resp);
+    return ok;
+}
+
+static bool enqueue(char kind, const char *item_id, const char *place_id)
 {
     if (s_mu == NULL) {
         return false;
@@ -662,7 +747,7 @@ bool fmclient_book(fm_kind_t item_kind, const char *item_id, const char *place_i
     }
     job_t *j = &s_q[s_n++];
     memset(j, 0, sizeof(*j));
-    j->kind = item_kind == FM_KIND_SPOOL ? 's' : 'f';
+    j->kind = (uint8_t)kind;
     strlcpy(j->item, item_id, sizeof(j->item));
     strlcpy(j->place, place_id, sizeof(j->place));
     time_t now = time(NULL);

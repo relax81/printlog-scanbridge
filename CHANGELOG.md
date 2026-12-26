@@ -2,6 +2,12 @@
 
 Newest first. The number in `VERSION` is the firmware version: new features raise the middle number, fixes the last one. Every change to the firmware raises it (CI checks this); documentation-only changes do not. The setup page shows the entries newer than the running version when an update is available.
 
+## 1.7.0 - 2026-12-26
+
+- Filametrics mode: fill an empty spool. Scan an empty spool, then a roll (or the roll first, then the spool): the roll is put on the spool in Filametrics (`PATCH /api/spools/{id}/swap-filament`). A spool that already has a roll is never changed (refused with a message). In a dry run nothing is written.
+- An empty spool is recognised when it is scanned (one extra lookup): its own sound ("Empty spool read" under Settings, Sounds; default chime) and an orange LED while the bridge waits for the roll. Without a connection the ordinary roll sound plays.
+- New switch "Fill empty spools" under Connection (default on). Off: a spool and a roll behave as before (the second replaces the first).
+
 ## 1.6.0 - 2026-12-24
 
 - Use the scanner with a phone: the Overview has a new "Release for a phone" button (15 minutes, 1 hour, 4 hours or until taken back). The bridge disconnects the scanner and stops looking for it, so the phone can connect. It takes the scanner back when the time is up, on "Take back now", or after a restart. The Scanner card shows how long is left.

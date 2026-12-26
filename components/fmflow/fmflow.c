@@ -123,6 +123,18 @@ void fm_flow_feed(fm_flow_t *f, const fm_code_t *cc, uint32_t now_ms, fm_out_t *
         return;
     }
     /* a spool or a roll */
+    if (f->holding && f->refill &&
+        ((f->item.kind == FM_KIND_SPOOL && k == FM_KIND_FILAMENT) ||
+         (f->item.kind == FM_KIND_FILAMENT && k == FM_KIND_SPOOL))) {
+        /* The one held and the new one are a roll and a spool: the roll goes on
+         * the spool (it is only done if the spool is empty; that is checked
+         * when it is booked). */
+        out->act = FM_ACT_LOAD;
+        out->item = k == FM_KIND_FILAMENT ? c : f->item;
+        out->target = k == FM_KIND_SPOOL ? c : f->item;
+        f->holding = false;
+        return;
+    }
     if (f->holding && !f->replace) {
         out->act = FM_ACT_SECOND_ERR;
         out->item = f->item;
