@@ -115,6 +115,34 @@ int main(void)
     fm_flow_scan(&f, SPOOL, 0, &o);
     CHECK(fm_flow_tick(&f, 20000) == FM_TICK_NONE);
 
+    /* refill: a spool and a roll together, in either order */
+    fm_flow_init(&f, 30000, 0, true);
+    f.refill = true;
+    fm_flow_scan(&f, SPOOL, 0, &o);
+    CHECK(o.act == FM_ACT_ITEM);
+    fm_flow_scan(&f, ROLL, 1000, &o);
+    CHECK(o.act == FM_ACT_LOAD && o.item.kind == FM_KIND_FILAMENT && o.target.kind == FM_KIND_SPOOL);
+    fm_flow_scan(&f, LOC, 2000, &o);
+    CHECK(o.act == FM_ACT_ORDER_ERR);                 /* nothing held any more */
+    fm_flow_scan(&f, ROLL, 3000, &o);
+    fm_flow_scan(&f, SPOOL, 4000, &o);
+    CHECK(o.act == FM_ACT_LOAD && o.item.kind == FM_KIND_FILAMENT && o.target.kind == FM_KIND_SPOOL);
+    /* two of a kind still replace, and a place still books */
+    fm_flow_scan(&f, SPOOL, 5000, &o);
+    fm_flow_scan(&f, SPOOL, 6000, &o);
+    CHECK(o.act == FM_ACT_REPLACED);
+    fm_flow_scan(&f, LOC, 7000, &o);
+    CHECK(o.act == FM_ACT_BOOK);
+    /* a late roll does not load onto a forgotten spool */
+    fm_flow_scan(&f, SPOOL, 10000, &o);
+    fm_flow_scan(&f, ROLL, 50000, &o);
+    CHECK(o.act == FM_ACT_ITEM);
+    /* switched off: as before */
+    f.refill = false;
+    fm_flow_scan(&f, SPOOL, 60000, &o);
+    fm_flow_scan(&f, ROLL, 61000, &o);
+    CHECK(o.act == FM_ACT_REPLACED);
+
     printf(fails ? "%d FAILED\n" : "all ok\n", fails);
     return fails != 0;
 }

@@ -13,7 +13,7 @@
 
 #include <stdbool.h>
 
-#define DEVCFG_SND 14   /* sound slots: one per event, see buzzer.h */
+#define DEVCFG_SND 15   /* sound slots: one per event, see buzzer.h */
 
 typedef struct {
     char wifi_ssid[33];
@@ -47,6 +47,7 @@ typedef struct {
     int  fm_window;      /* seconds between the thing and the place, 5..300 */
     int  fm_remind;      /* seconds between reminder beeps while waiting; 0 = none */
     bool fm_replace;     /* a second roll replaces the first (else: complain) */
+    bool fm_refill;      /* an empty spool + a roll put the roll on the spool */
 } devcfg_t;
 
 /* Reads NVS over the compiled-in defaults. Call once, after nvs_flash_init(). */

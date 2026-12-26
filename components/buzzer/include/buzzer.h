@@ -36,6 +36,7 @@ typedef enum {
     BEV_EXPIRED,        /* the time between roll and place ran out */
     BEV_QUEUED,         /* the booking is saved and waits for the network */
     BEV_APIERR,         /* Filametrics refused the booking */
+    BEV_EMPTY,          /* an empty spool was read: now scan the refill roll */
     BEV_COUNT
 } buzzer_event_t;
 

@@ -15,6 +15,8 @@ Setup page, tab **Connection**: choose MQTT or Filametrics API. Either one, neve
 1. Scan a roll or a refillable spool. The bridge waits for the place (default 30 s, 5 to 300 s).
 2. Scan a storage location or printer. The roll is moved (`PATCH /api/filaments/{id}`, `location_id`). Second confirmation sound when it went through.
 
+**Filling an empty spool:** scan the empty spool, then a roll (or the roll first, then the spool), within the same time window. The roll is put on the spool (`PATCH /api/spools/{id}/swap-filament` with `new_filament_id`). A spool that already has a roll is refused (`the spool already has a roll`), never overwritten. The empty spool is recognised on its own scan (one lookup): own sound "Empty spool read" and an orange LED. Dry run writes nothing. Switch **Fill empty spools** on the Connection tab (default on); off = a second roll or spool replaces the first as before. The booking waits in the same queue and survives a power cut.
+
 Errors: a place before a roll, a printer whose slots are all taken (Filametrics refuses it itself; the log shows `refused: Printer has no available slots for filaments` and the error sound plays), a second roll while one is held (replaces the first, or error sound if that is switched off), an unusable code, a place that does not follow in time (expired sound). An optional reminder beep repeats while the bridge waits.
 
 ## Labels

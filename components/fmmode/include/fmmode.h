@@ -24,6 +24,7 @@ typedef enum {
     FMM_SECOND,         /* another thing while one is held (replacing is off) */
     FMM_LOOKUP_FAILED,  /* the label could not be looked up (see result) */
     FMM_RESULT,         /* a booking finished, was queued or was refused (see result) */
+    FMM_EMPTY,          /* an empty spool was read: now scan the refill roll (or a roll was read, then the spool) */
 } fmm_event_t;
 
 typedef struct {

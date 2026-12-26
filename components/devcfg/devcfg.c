@@ -37,6 +37,8 @@ void devcfg_defaults(devcfg_t *c)
     c->snd[10] = 3; c->snd[11] = 6; c->snd[12] = 2; c->snd[13] = 3;
     c->fm_window = 30;
     c->fm_replace = true;
+    c->fm_refill = true;
+    c->snd[14] = 7;     /* empty spool read: chime, so it is heard apart from the rest */
     c->buzzer_max = 16;
     c->buzzer_freq = 1000;
     c->buzzer_vol = 100;
@@ -142,6 +144,7 @@ void devcfg_load(void)
     get_int(h, "fmrem", &s_cfg.fm_remind);
     v = s_cfg.fm_live;        get_int(h, "fmlive", &v); s_cfg.fm_live = v != 0;
     v = s_cfg.fm_replace;     get_int(h, "fmrepl", &v); s_cfg.fm_replace = v != 0;
+    v = s_cfg.fm_refill;      get_int(h, "fmrefill", &v); s_cfg.fm_refill = v != 0;
     if (s_cfg.fm_mode < 0 || s_cfg.fm_mode > 1) s_cfg.fm_mode = 0;
     if (s_cfg.fm_window < 5 || s_cfg.fm_window > 300) s_cfg.fm_window = 30;
     if (s_cfg.fm_remind < 0 || s_cfg.fm_remind > 120) s_cfg.fm_remind = 0;
@@ -267,6 +270,7 @@ bool devcfg_save(const devcfg_t *c)
         nvs_set_i32(h, "fmrem", c->fm_remind) == ESP_OK &&
         nvs_set_i32(h, "fmlive", c->fm_live) == ESP_OK &&
         nvs_set_i32(h, "fmrepl", c->fm_replace) == ESP_OK &&
+        nvs_set_i32(h, "fmrefill", c->fm_refill) == ESP_OK &&
         nvs_commit(h) == ESP_OK;
     nvs_close(h);
     return ok;
